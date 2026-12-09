@@ -1,0 +1,1159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clock Editor</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+        :root {
+            --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+        body {
+            font-family: var(--font-sans);
+            background: radial-gradient(circle at top left, #1e293b 0%, #090d16 55%, #05070c 100%);
+            color: #f8fafc;
+            min-height: 100vh;
+        }
+        .glass {
+            background: rgba(15, 23, 42, 0.62);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+        }
+        .glass-card {
+            background: rgba(30, 41, 59, 0.55);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+        }
+        .grid-canvas {
+            display: grid;
+            grid-template-columns: repeat(24, minmax(0, 1fr));
+            grid-template-rows: repeat(12, minmax(0, 1fr));
+            gap: 4px;
+            position: relative;
+            width: 100%;
+            height: 460px;
+            max-height: 460px;
+            overflow: hidden;
+        }
+        .grid-bg-cell {
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
+            border: 1px dashed rgba(148, 163, 184, 0.16);
+            border-radius: 0.45rem;
+            background: rgba(15, 23, 42, 0.25);
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .grid-bg-cell.drop-highlight {
+            background: rgba(56, 189, 248, 0.22);
+            border-color: rgba(56, 189, 248, 0.75);
+        }
+        .widget-block {
+            min-width: 0;
+            min-height: 0;
+            height: 100%;
+            overflow: hidden;
+            z-index: 10;
+            cursor: grab;
+            user-select: none;
+            transition: box-shadow 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+        }
+        .widget-block:active {
+            cursor: grabbing;
+        }
+        .widget-block.selected {
+            border-color: #38bdf8;
+            box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.4), 0 12px 28px -8px rgba(0, 0, 0, 0.65);
+        }
+    </style>
+</head>
+<body class="antialiased selection:bg-sky-500/30">
+
+    <!-- Top Sticky Header -->
+    <header class="sticky top-0 z-40 glass border-b border-white/10">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <span class="text-2xl">🎛️</span>
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Clock Editor</h1>
+                    <p class="text-xs text-slate-400">Modular widget layout &amp; dashboard settings</p>
+                </div>
+                <span id="dirty-badge" class="hidden ml-2 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                    Unsaved changes
+                </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" id="btn-reset-defaults" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-red-500/20 text-xs sm:text-sm font-medium text-slate-200 hover:text-red-200 transition border border-white/10">
+                    ↺ Reset
+                </button>
+
+                <button type="button" id="btn-save-settings" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs sm:text-sm font-bold shadow-lg shadow-sky-500/25 transition active:scale-95">
+                    💾 Save Settings
+                </button>
+
+                <a href="index.html" class="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/35 text-xs sm:text-sm font-semibold transition">
+                    ↗ Open Clock
+                </a>
+            </div>
+        </div>
+    </header>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="hidden fixed bottom-5 right-5 z-50 max-w-md glass px-4 py-3 rounded-2xl shadow-2xl border border-sky-400/40 text-sm text-white flex items-center gap-2.5">
+        <span id="toast-icon">✅</span>
+        <span id="toast-msg">Saved!</span>
+    </div>
+
+    <!-- Main Workspace (Single Scrollable Modular Editor + App Settings) -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-8">
+
+        <!-- ================================================================
+             TAB 1: MODULAR LAYOUT EDITOR
+             ================================================================ -->
+        <section id="panel-layout" class="space-y-5">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+                <!-- Left: Widget Library & Inspector -->
+                <aside class="lg:col-span-3 space-y-4">
+                    <div class="glass-card rounded-2xl p-4">
+                        <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 mb-1">Widget Library</h2>
+                        <p class="text-xs text-slate-400 mb-3">Drag onto the grid or click <strong>+ Add</strong>.</p>
+                        <div id="widget-palette" class="space-y-2"></div>
+                    </div>
+
+                    <!-- Selected Widget Inspector -->
+                    <div id="widget-inspector" class="glass-card rounded-2xl p-4 hidden">
+                        <div class="flex items-center justify-between mb-3">
+                            <h3 class="text-sm font-bold uppercase tracking-wider text-sky-300">Selected Widget</h3>
+                            <button type="button" id="btn-delete-selected" class="text-xs px-2 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-200 font-semibold transition">
+                                🗑️ Remove
+                            </button>
+                        </div>
+                        <div id="inspector-name" class="text-sm font-semibold text-white mb-3"></div>
+
+                        <div class="grid grid-cols-2 gap-2.5 text-xs">
+                            <label class="space-y-1">
+                                <span class="text-slate-400">Column (1–24)</span>
+                                <input type="number" id="insp-col" min="1" max="24" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                            <label class="space-y-1">
+                                <span class="text-slate-400">Row (1–12)</span>
+                                <input type="number" id="insp-row" min="1" max="12" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                            <label class="space-y-1">
+                                <span class="text-slate-400">Width (Cols)</span>
+                                <input type="number" id="insp-colspan" min="1" max="24" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                            <label class="space-y-1">
+                                <span class="text-slate-400">Height (Rows)</span>
+                                <input type="number" id="insp-rowspan" min="1" max="12" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                        </div>
+
+                        <!-- Custom Note Config (only shown for notes widget) -->
+                        <div id="insp-notes-config" class="hidden mt-3 pt-3 border-t border-white/10 space-y-2.5 text-xs">
+                            <label class="block space-y-1">
+                                <span class="text-slate-400">Note Text (Markdown supported)</span>
+                                <textarea id="insp-note-text" rows="3" placeholder="Supports **bold**, *italic*, # headings, - lists..." class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-white/15 text-white"></textarea>
+                            </label>
+                        </div>
+
+                        <!-- Weather Pill Metric Config (only shown for weather-pill widget) -->
+                        <div id="insp-weather-pill-config" class="hidden mt-3 pt-3 border-t border-white/10 space-y-2 text-xs">
+                            <label class="block space-y-1">
+                                <span class="text-slate-400">Weather Pill Metric</span>
+                                <select id="insp-weather-metric" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-white/15 text-white">
+                                    <option value="temp">🌡️ Current Temp</option>
+                                    <option value="feels">🤒 Feels Like</option>
+                                    <option value="rain">💧 Rain Chance %</option>
+                                    <option value="uv">☀️ UV Index</option>
+                                    <option value="aqi">🍃 Air Quality (AQI)</option>
+                                    <option value="sun">🌅 Sunrise / Sunset</option>
+                                    <option value="wind">💨 Wind Speed</option>
+                                    <option value="humidity">💦 Humidity %</option>
+                                </select>
+                            </label>
+                        </div>
+                    </div>
+                </aside>
+
+                <!-- Right Column: 24x12 Canvas + Contextual Settings Directly Below -->
+                <div class="lg:col-span-9 space-y-5">
+                    <div class="glass-card rounded-2xl p-4 sm:p-5">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                            <div>
+                                <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Dashboard Canvas (24 × 12 Grid)</h2>
+                                <p class="text-xs text-slate-400">Drag widgets to move. Drag any of the 4 corners to resize.</p>
+                            </div>
+                            <button type="button" id="btn-reset-layout" class="text-xs px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 transition">
+                                Reset Default Layout
+                            </button>
+                        </div>
+
+                        <div id="grid-canvas" class="grid-canvas bg-slate-950/60 p-2 rounded-2xl border border-white/10">
+                            <!-- 288 background drop cells + placed widgets rendered by JS -->
+                        </div>
+                    </div>
+
+                    <!-- Contextual Widget Settings (Directly Below Canvas) -->
+                    <section id="panel-settings" class="space-y-4">
+                        <div id="cfg-empty" class="glass-card rounded-2xl p-5 text-center text-sm text-slate-400">
+                            Select any widget on the canvas above to configure its settings.
+                        </div>
+
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+
+                <!-- Location & Clock (shown for clock & weather) -->
+                <div id="cfg-location" class="hidden glass-card rounded-2xl p-5 space-y-4">
+                    <div class="flex items-center justify-between">
+                        <h2 class="text-base font-bold text-white flex items-center gap-2">📍 Location, Timezone &amp; Clock</h2>
+                        <button type="button" id="btn-geolocate" class="text-xs px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 font-semibold transition">
+                            📡 Use My Location
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                        <label class="sm:col-span-2 space-y-1">
+                            <span class="text-xs text-slate-400">Location Name</span>
+                            <input type="text" id="set-location-name" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                        </label>
+                        <label class="space-y-1">
+                            <span class="text-xs text-slate-400">Latitude</span>
+                            <input type="number" step="0.0001" id="set-latitude" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                        </label>
+                        <label class="space-y-1">
+                            <span class="text-xs text-slate-400">Longitude</span>
+                            <input type="number" step="0.0001" id="set-longitude" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                        </label>
+                        <label class="sm:col-span-2 space-y-1">
+                            <span class="text-xs text-slate-400">Timezone (IANA ID)</span>
+                            <input type="text" id="set-timezone" list="tz-suggestions" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                            <datalist id="tz-suggestions">
+                                <option value="America/New_York">
+                                <option value="America/Chicago">
+                                <option value="America/Denver">
+                                <option value="America/Los_Angeles">
+                                <option value="Asia/Jerusalem">
+                                <option value="Europe/London">
+                                <option value="Europe/Paris">
+                                <option value="UTC">
+                            </datalist>
+                        </label>
+                        <label class="space-y-1">
+                            <span class="text-xs text-slate-400">Temperature Unit</span>
+                            <select id="set-temp-unit" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                                <option value="fahrenheit">Fahrenheit (°F)</option>
+                                <option value="celsius">Celsius (°C)</option>
+                            </select>
+                        </label>
+                        <label class="space-y-1">
+                            <span class="text-xs text-slate-400">Clock Format</span>
+                            <select id="set-use-24h" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                                <option value="false">12-Hour (AM / PM)</option>
+                                <option value="true">24-Hour</option>
+                            </select>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Weather Metrics Customization (shown for weather & weather-pill) -->
+                <div id="cfg-weather-metrics" class="hidden glass-card rounded-2xl p-5 space-y-4">
+                    <h2 class="text-base font-bold text-white flex items-center gap-2">🌤️ Weather Hero Metrics</h2>
+                    <p class="text-xs text-slate-400">Choose which metric pills appear inside the Weather Hero widget (or add standalone Weather Pill widgets from the library).</p>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs text-slate-200 pt-1">
+                        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" id="wm-feels" class="w-4 h-4 accent-sky-400 rounded"><span>Feels Like</span></label>
+                        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" id="wm-rain" class="w-4 h-4 accent-sky-400 rounded"><span>Rain %</span></label>
+                        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" id="wm-uv" class="w-4 h-4 accent-sky-400 rounded"><span>UV Index</span></label>
+                        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" id="wm-aqi" class="w-4 h-4 accent-sky-400 rounded"><span>Air Quality</span></label>
+                        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" id="wm-sun" class="w-4 h-4 accent-sky-400 rounded"><span>Sunrise/Set</span></label>
+                        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" id="wm-wind" class="w-4 h-4 accent-sky-400 rounded"><span>Wind Speed</span></label>
+                        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" id="wm-humidity" class="w-4 h-4 accent-sky-400 rounded"><span>Humidity</span></label>
+                        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" id="wm-alerts" class="w-4 h-4 accent-sky-400 rounded"><span>Alerts</span></label>
+                    </div>
+                </div>
+
+                <!-- Hebcal (shown for hebcal) -->
+                <div id="cfg-hebcal" class="hidden lg:col-span-2 glass-card rounded-2xl p-5 space-y-4">
+                        <div class="flex items-center justify-between">
+                            <h2 class="text-base font-bold text-white flex items-center gap-2">🕯️ Hebcal Jewish Calendar</h2>
+                            <label class="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                                <input type="checkbox" id="set-hebcal-enabled" class="w-4 h-4 accent-amber-400 rounded">
+                                <span>Enabled</span>
+                            </label>
+                        </div>
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
+                            <label class="space-y-1">
+                                <span class="text-xs text-slate-400">Candle Lighting (min)</span>
+                                <input type="number" id="set-candle-mins" min="10" max="60" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                            <label class="space-y-1">
+                                <span class="text-xs text-slate-400">Havdalah (min)</span>
+                                <input type="number" id="set-havdalah-mins" min="0" max="90" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                            <label class="space-y-1">
+                                <span class="text-xs text-slate-400">Max Cards</span>
+                                <input type="number" id="set-hebcal-max" min="1" max="15" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                            <label class="col-span-2 sm:col-span-3 inline-flex items-center gap-2 text-xs text-slate-300 pt-1 cursor-pointer">
+                                <input type="checkbox" id="set-israel-schedule" class="w-4 h-4 accent-amber-400 rounded">
+                                <span>Use Israel Schedule (1-day Yom Tov &amp; Israeli Parsha)</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Night & Bedside Mode (shown for display) -->
+                    <div id="cfg-night-mode" class="hidden lg:col-span-2 glass-card rounded-2xl p-5 space-y-4">
+                        <div class="flex items-center justify-between">
+                            <h2 class="text-base font-bold text-white flex items-center gap-2">🌙 Auto Night &amp; Bedside Mode</h2>
+                            <label class="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                                <input type="checkbox" id="set-night-enabled" class="w-4 h-4 accent-sky-400 rounded">
+                                <span>Enabled</span>
+                            </label>
+                        </div>
+                        <div class="grid grid-cols-3 gap-3 text-sm">
+                            <label class="space-y-1">
+                                <span class="text-xs text-slate-400">Night Start (0–23)</span>
+                                <input type="number" id="set-night-start" min="0" max="23" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                            <label class="space-y-1">
+                                <span class="text-xs text-slate-400">Bedside Start (0–23)</span>
+                                <input type="number" id="set-bedside-start" min="0" max="23" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                            <label class="space-y-1">
+                                <span class="text-xs text-slate-400">Morning End (0–23)</span>
+                                <input type="number" id="set-night-end" min="0" max="23" class="w-full px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Custom .ical / .ics Calendars (shown for ical) -->
+                <div id="cfg-ical" class="hidden lg:col-span-2 glass-card rounded-2xl p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <h2 class="text-base font-bold text-white flex items-center gap-2">📅 Custom iCal (.ics / .ical) Calendars</h2>
+                            <p class="text-xs text-slate-400">Upload local <code>.ics</code>/<code>.ical</code> files (stored offline in your browser) or add public calendar URLs.</p>
+                        </div>
+                        <div class="flex items-center gap-4 text-xs">
+                            <label class="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                                <input type="checkbox" id="set-ical-enabled" class="w-4 h-4 accent-sky-400 rounded">
+                                <span>Enabled</span>
+                            </label>
+                            <label class="inline-flex items-center gap-1.5">
+                                <span class="text-slate-400">Window (hrs):</span>
+                                <input type="number" id="set-ical-window" min="6" max="720" class="w-16 px-2 py-1 rounded-lg bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                            <label class="inline-flex items-center gap-1.5">
+                                <span class="text-slate-400">Max Cards:</span>
+                                <input type="number" id="set-ical-max" min="1" max="20" class="w-14 px-2 py-1 rounded-lg bg-slate-900/80 border border-white/15 text-white">
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <!-- Dropzone for .ics / .ical files -->
+                        <div id="ical-dropzone" class="border-2 border-dashed border-sky-400/35 hover:border-sky-400/70 rounded-2xl p-5 text-center bg-slate-900/40 transition cursor-pointer flex flex-col items-center justify-center gap-2">
+                            <span class="text-2xl">📥</span>
+                            <p class="text-sm font-semibold text-sky-200">Drop .ics or .ical file(s) here</p>
+                            <p class="text-xs text-slate-400">or click to browse from your computer</p>
+                            <input type="file" id="input-ical-file" accept=".ics,.ical,text/calendar" multiple class="hidden">
+                        </div>
+
+                        <!-- Add by URL -->
+                        <div class="rounded-2xl p-4 bg-slate-900/40 border border-white/10 space-y-2.5">
+                            <div class="text-xs font-bold uppercase tracking-wider text-slate-300">Add iCal Feed by URL</div>
+                            <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                                <input type="text" id="ical-url-name" placeholder="Calendar Name" class="sm:col-span-3 px-3 py-2 rounded-xl bg-slate-950/70 border border-white/15 text-white">
+                                <input type="color" id="ical-url-color" value="#38bdf8" title="Badge Color" class="w-full h-9 rounded-xl bg-slate-950/70 border border-white/15 p-1 cursor-pointer">
+                            </div>
+                            <div class="flex gap-2 text-xs">
+                                <input type="url" id="ical-url-input" placeholder="https://example.com/calendar.ics" class="flex-1 px-3 py-2 rounded-xl bg-slate-950/70 border border-white/15 text-white">
+                                <button type="button" id="btn-add-ical-url" class="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold transition">
+                                    + Add URL
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Configured Sources List -->
+                    <div id="ical-sources-list" class="space-y-2"></div>
+                </div>
+
+                        </div>
+                    </section>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        /* ======================================================================
+           DEFAULT SETTINGS & WIDGET CATALOG
+           ====================================================================== */
+        const SETTINGS_STORAGE_KEY = 'echo_dashboard_user_settings_v1';
+        const DEFAULT_SETTINGS = {
+            UPDATED_AT: 0,
+            LOCATION_NAME: 'Teaneck, NJ',
+            LATITUDE: 40.8976,
+            LONGITUDE: -74.0154,
+            TIMEZONE: 'America/New_York',
+            TEMP_UNIT: 'fahrenheit',
+            USE_24_HOUR: false,
+            WEATHER_METRICS: {
+                SHOW_FEELS_LIKE: true,
+                SHOW_PRECIPITATION: true,
+                SHOW_UV: true,
+                SHOW_AQI: true,
+                SHOW_SUNRISE_SUNSET: true,
+                SHOW_WIND: false,
+                SHOW_HUMIDITY: false,
+                SHOW_ALERTS: true
+            },
+            HEBCAL_ENABLED: true,
+            CANDLE_LIGHTING_MINS: 18,
+            HAVDALAH_MINS: 5,
+            ISRAEL_SCHEDULE: false,
+            MAX_CALENDAR_ITEMS: 5,
+            ICAL_ENABLED: true,
+            ICAL_WINDOW_HOURS: 48,
+            ICAL_MAX_ITEMS: 5,
+            ICAL_SOURCES: [],
+            NIGHT_MODE_ENABLED: true,
+            NIGHT_START_HOUR: 22,
+            BEDSIDE_START_HOUR: 23,
+            NIGHT_END_HOUR: 6,
+            LAYOUT_WIDGETS: [
+                { id: 'w-hebcal',      type: 'hebcal',      col: 1,  row: 1, colSpan: 6,  rowSpan: 6, config: {} },
+                { id: 'w-ical',        type: 'ical',        col: 1,  row: 7, colSpan: 6,  rowSpan: 6, config: {} },
+                { id: 'w-clock',       type: 'clock',       col: 7,  row: 3, colSpan: 12, rowSpan: 4, config: {} },
+                { id: 'w-weather',     type: 'weather',     col: 7,  row: 7, colSpan: 12, rowSpan: 4, config: {} },
+                { id: 'w-soundscapes', type: 'soundscapes', col: 21, row: 3, colSpan: 4,  rowSpan: 6, config: {} },
+                { id: 'w-display',     type: 'display',     col: 21, row: 9, colSpan: 4,  rowSpan: 4, config: {} }
+            ]
+        };
+
+        const WIDGET_CATALOG = [
+            { type: 'clock',       icon: '🕒', label: 'Clock & Date',       desc: 'Zero-jitter digital clock',    defW: 12, defH: 4, accent: 'from-sky-500/25 to-indigo-500/20 border-sky-400/35' },
+            { type: 'weather',      icon: '🌤️', label: 'Weather Hero',       desc: 'Full weather + metric pills',  defW: 12, defH: 4, accent: 'from-cyan-500/25 to-blue-500/20 border-cyan-400/35' },
+            { type: 'weather-pill', icon: '🌡️', label: 'Weather Pill',       desc: 'Single metric pill (add many)', defW: 4,  defH: 2, accent: 'from-teal-500/25 to-cyan-500/20 border-teal-400/35' },
+            { type: 'hebcal',       icon: '🕯️', label: 'Hebcal Schedule',    desc: 'Shabbat & Jewish holidays',    defW: 6,  defH: 6, accent: 'from-amber-500/25 to-orange-500/20 border-amber-400/35' },
+            { type: 'ical',         icon: '📅', label: 'iCal Calendar',      desc: 'Custom .ics / .ical events',   defW: 6,  defH: 6, accent: 'from-emerald-500/25 to-teal-500/20 border-emerald-400/35' },
+            { type: 'soundscapes',  icon: '🎧', label: 'Soundscapes',        desc: 'White, Fan, Brown, Rain, Bowl',defW: 4,  defH: 6, accent: 'from-violet-500/25 to-purple-500/20 border-violet-400/35' },
+            { type: 'display',     icon: '🌙', label: 'Display Controls',   desc: 'Night, Bedside, Off, Settings',defW: 4,  defH: 4, accent: 'from-slate-500/30 to-slate-700/25 border-slate-400/35' },
+            { type: 'notes',       icon: '📝', label: 'Custom Note',        desc: 'Editable reminder card',       defW: 6,  defH: 4, accent: 'from-pink-500/25 to-rose-500/20 border-pink-400/35' }
+        ];
+
+        function loadInitialSettings() {
+            let localSettings = null;
+            try {
+                const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+                if (raw) localSettings = JSON.parse(raw);
+            } catch {}
+
+            return mergeSettings(localSettings);
+        }
+
+        let currentSettings = loadInitialSettings();
+        let selectedWidgetId = currentSettings.LAYOUT_WIDGETS[0]?.id || null;
+        let dragState = null; // { mode: 'move' | 'add', widgetId?, type?, colSpan, rowSpan }
+
+        function mergeSettings(incoming) {
+            const merged = structuredClone(DEFAULT_SETTINGS);
+            if (!incoming || typeof incoming !== 'object') return merged;
+            for (const key of Object.keys(DEFAULT_SETTINGS)) {
+                if (incoming[key] !== undefined) {
+                    merged[key] = structuredClone(incoming[key]);
+                }
+            }
+            if (!Array.isArray(merged.ICAL_SOURCES)) merged.ICAL_SOURCES = [];
+            if (!Array.isArray(merged.LAYOUT_WIDGETS)) merged.LAYOUT_WIDGETS = structuredClone(DEFAULT_SETTINGS.LAYOUT_WIDGETS);
+            return merged;
+        }
+
+        function markDirty(isDirty = true) {
+            document.getElementById('dirty-badge').classList.toggle('hidden', !isDirty);
+        }
+
+        function showToast(msg, icon = '✅') {
+            const toast = document.getElementById('toast');
+            document.getElementById('toast-icon').textContent = icon;
+            document.getElementById('toast-msg').textContent = msg;
+            toast.classList.remove('hidden');
+            clearTimeout(toast._timer);
+            toast._timer = setTimeout(() => toast.classList.add('hidden'), 4000);
+        }
+
+        /* ======================================================================
+           LIGHTWEIGHT iCAL (.ics / .ical) PARSER FOR EVENT COUNT PREVIEW
+           ====================================================================== */
+        function countIcalEvents(icsText) {
+            if (!icsText) return 0;
+            const matches = icsText.match(/BEGIN:VEVENT/gi);
+            return matches ? matches.length : 0;
+        }
+
+        /* ======================================================================
+           MODULAR WIDGET CANVAS & PALETTE
+           ====================================================================== */
+        function renderPalette() {
+            const container = document.getElementById('widget-palette');
+            container.innerHTML = '';
+
+            WIDGET_CATALOG.forEach(item => {
+                const row = document.createElement('div');
+                row.draggable = true;
+                row.className = 'flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900/60 hover:bg-slate-800/80 border border-white/10 cursor-grab active:cursor-grabbing transition';
+
+                row.addEventListener('dragstart', (e) => {
+                    dragState = { mode: 'add', type: item.type, colSpan: item.defW, rowSpan: item.defH };
+                    e.dataTransfer.effectAllowed = 'copy';
+                    e.dataTransfer.setData('text/plain', item.type);
+                });
+
+                const left = document.createElement('div');
+                left.className = 'min-w-0';
+                left.innerHTML = `
+                    <div class="text-xs font-semibold text-white truncate">${item.icon} ${item.label}</div>
+                    <div class="text-[11px] text-slate-400 truncate">${item.desc} (${item.defW}×${item.defH})</div>
+                `;
+
+                const addBtn = document.createElement('button');
+                addBtn.type = 'button';
+                addBtn.className = 'shrink-0 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 text-xs font-bold transition';
+                addBtn.textContent = '+ Add';
+                addBtn.addEventListener('click', () => addWidgetAtBestSpot(item.type));
+
+                row.appendChild(left);
+                row.appendChild(addBtn);
+                container.appendChild(row);
+            });
+        }
+
+        function clampWidget(w) {
+            w.colSpan = Math.max(1, Math.min(24, Number(w.colSpan) || 4));
+            w.rowSpan = Math.max(1, Math.min(12, Number(w.rowSpan) || 4));
+            w.col = Math.max(1, Math.min(25 - w.colSpan, Number(w.col) || 1));
+            w.row = Math.max(1, Math.min(13 - w.rowSpan, Number(w.row) || 1));
+            return w;
+        }
+
+        function addWidgetAtBestSpot(type, col = 1, row = 1) {
+            const meta = WIDGET_CATALOG.find(c => c.type === type);
+            if (!meta) return;
+            const newWidget = clampWidget({
+                id: `w-${type}-${Date.now().toString(36)}`,
+                type,
+                col,
+                row,
+                colSpan: meta.defW,
+                rowSpan: meta.defH,
+                config: type === 'notes' ? { title: 'Note', text: 'Tap Settings to edit this note.' } : {}
+            });
+            currentSettings.LAYOUT_WIDGETS.push(newWidget);
+            selectedWidgetId = newWidget.id;
+            markDirty();
+            renderCanvas();
+            renderInspector();
+        }
+
+        function clearDropHighlights() {
+            document.querySelectorAll('.grid-bg-cell.drop-highlight').forEach(el => el.classList.remove('drop-highlight'));
+        }
+
+        function highlightDropRect(startCol, startRow, spanW, spanH) {
+            clearDropHighlights();
+            const c0 = Math.max(1, Math.min(25 - spanW, startCol));
+            const r0 = Math.max(1, Math.min(13 - spanH, startRow));
+
+            for (let r = r0; r < r0 + spanH; r++) {
+                for (let c = c0; c < c0 + spanW; c++) {
+                    const target = document.querySelector(`.grid-bg-cell[data-col="${c}"][data-row="${r}"]`);
+                    if (target) target.classList.add('drop-highlight');
+                }
+            }
+        }
+
+        function highlightDropFootprint(anchorCol, anchorRow) {
+            if (!dragState) return;
+            const spanW = Math.max(1, Math.min(24, Number(dragState.colSpan) || 1));
+            const spanH = Math.max(1, Math.min(12, Number(dragState.rowSpan) || 1));
+            highlightDropRect(anchorCol, anchorRow, spanW, spanH);
+        }
+
+        function renderCanvas() {
+            const canvas = document.getElementById('grid-canvas');
+            canvas.innerHTML = '';
+
+            // Render 288 background cells (24 cols x 12 rows)
+            for (let r = 1; r <= 12; r++) {
+                for (let c = 1; c <= 24; c++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'grid-bg-cell';
+                    cell.style.gridColumn = `${c} / span 1`;
+                    cell.style.gridRow = `${r} / span 1`;
+                    cell.dataset.col = c;
+                    cell.dataset.row = r;
+
+                    cell.addEventListener('dragover', (e) => {
+                        e.preventDefault();
+                        highlightDropFootprint(Number(cell.dataset.col), Number(cell.dataset.row));
+                    });
+                    cell.addEventListener('drop', (e) => {
+                        e.preventDefault();
+                        clearDropHighlights();
+                        if (!dragState) return;
+                        const targetCol = Number(cell.dataset.col);
+                        const targetRow = Number(cell.dataset.row);
+                        if (dragState.mode === 'add') {
+                            addWidgetAtBestSpot(dragState.type, targetCol, targetRow);
+                        } else if (dragState.mode === 'move') {
+                            const w = currentSettings.LAYOUT_WIDGETS.find(x => x.id === dragState.widgetId);
+                            if (w) {
+                                w.col = targetCol;
+                                w.row = targetRow;
+                                clampWidget(w);
+                                markDirty();
+                                renderCanvas();
+                                renderInspector();
+                            }
+                        }
+                        dragState = null;
+                    });
+
+                    canvas.appendChild(cell);
+                }
+            }
+
+            // Render placed widgets
+            currentSettings.LAYOUT_WIDGETS.forEach(w => {
+                clampWidget(w);
+                const meta = WIDGET_CATALOG.find(c => c.type === w.type) || WIDGET_CATALOG[0];
+                const isSelected = w.id === selectedWidgetId;
+
+                const card = document.createElement('div');
+                card.draggable = false;
+                const isCompact = w.rowSpan <= 1;
+                card.className = `widget-block relative rounded-xl ${isCompact ? 'px-2.5 py-1' : 'p-3'} bg-gradient-to-br ${meta.accent} border flex flex-col justify-between overflow-hidden ${isSelected ? 'selected' : ''}`;
+                card.style.gridColumn = `${w.col} / span ${w.colSpan}`;
+                card.style.gridRow = `${w.row} / span ${w.rowSpan}`;
+
+                card.addEventListener('pointerdown', (e) => {
+                    if (e.target.closest('.resize-handle') || e.target.closest('.btn-rm')) return;
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+
+                    const canvasRect = canvas.getBoundingClientRect();
+                    const cellW = canvasRect.width / 24;
+                    const cellH = canvasRect.height / 12;
+                    const startX = e.clientX;
+                    const startY = e.clientY;
+                    const origCol = w.col;
+                    const origRow = w.row;
+                    let moved = false;
+
+                    const onMove = (moveEvt) => {
+                        const dxPx = moveEvt.clientX - startX;
+                        const dyPx = moveEvt.clientY - startY;
+                        if (!moved && Math.hypot(dxPx, dyPx) < 5) return;
+                        moved = true;
+
+                        const dxCols = Math.round(dxPx / cellW);
+                        const dyRows = Math.round(dyPx / cellH);
+                        w.col = Math.max(1, Math.min(25 - w.colSpan, origCol + dxCols));
+                        w.row = Math.max(1, Math.min(13 - w.rowSpan, origRow + dyRows));
+
+                        card.style.gridColumn = `${w.col} / span ${w.colSpan}`;
+                        card.style.gridRow = `${w.row} / span ${w.rowSpan}`;
+                        card.style.opacity = '0.88';
+                        highlightDropRect(w.col, w.row, w.colSpan, w.rowSpan);
+                    };
+
+                    const onUp = () => {
+                        window.removeEventListener('pointermove', onMove);
+                        window.removeEventListener('pointerup', onUp);
+                        clearDropHighlights();
+                        card.style.opacity = '';
+                        selectedWidgetId = w.id;
+                        if (moved) markDirty();
+                        renderCanvas();
+                        renderInspector();
+                    };
+
+                    window.addEventListener('pointermove', onMove);
+                    window.addEventListener('pointerup', onUp);
+                });
+
+                const header = document.createElement('div');
+                header.className = 'flex items-center justify-between gap-1 px-3';
+                header.innerHTML = `
+                    <span class="text-xs font-bold text-white truncate">${meta.icon} ${meta.label}</span>
+                    <button type="button" class="btn-rm text-[11px] px-1.5 py-0.5 rounded bg-black/30 hover:bg-red-500/70 text-white/80 hover:text-white transition" title="Remove">✕</button>
+                `;
+                header.querySelector('.btn-rm').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    currentSettings.LAYOUT_WIDGETS = currentSettings.LAYOUT_WIDGETS.filter(x => x.id !== w.id);
+                    if (selectedWidgetId === w.id) selectedWidgetId = null;
+                    markDirty();
+                    renderCanvas();
+                    renderInspector();
+                });
+
+                const footer = document.createElement('div');
+                footer.className = 'flex items-center justify-between gap-1 mt-1 text-[10px] text-white/80';
+                const sizeBadge = document.createElement('span');
+                sizeBadge.className = 'px-1.5 py-0.5 rounded bg-black/25 font-mono';
+                sizeBadge.textContent = `${w.colSpan}×${w.rowSpan}`;
+                footer.appendChild(sizeBadge);
+
+                const cornerSpecs = [
+                    { dir: 'nw', pos: 'top-1 left-1 cursor-nwse-resize' },
+                    { dir: 'ne', pos: 'top-1 right-1 cursor-nesw-resize' },
+                    { dir: 'sw', pos: 'bottom-1 left-1 cursor-nesw-resize' },
+                    { dir: 'se', pos: 'bottom-1 right-1 cursor-nwse-resize' }
+                ];
+
+                cornerSpecs.forEach(({ dir, pos }) => {
+                    const handle = document.createElement('div');
+                    handle.className = `resize-handle absolute ${pos} w-2.5 h-2.5 rounded-full bg-white/35 hover:bg-sky-400 hover:scale-125 select-none transition z-20`;
+                    handle.title = 'Drag corner to resize';
+
+                    handle.addEventListener('pointerdown', (e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        card.draggable = false;
+                        selectedWidgetId = w.id;
+
+                        const canvasRect = canvas.getBoundingClientRect();
+                        const cellW = canvasRect.width / 24;
+                        const cellH = canvasRect.height / 12;
+                        const startX = e.clientX;
+                        const startY = e.clientY;
+                        const startCol = w.col;
+                        const startRow = w.row;
+                        const startW = w.colSpan;
+                        const startH = w.rowSpan;
+                        const rightEdge = startCol + startW;
+                        const bottomEdge = startRow + startH;
+
+                        const onMove = (moveEvt) => {
+                            const dxCols = Math.round((moveEvt.clientX - startX) / cellW);
+                            const dyRows = Math.round((moveEvt.clientY - startY) / cellH);
+
+                            if (dir.includes('e')) {
+                                w.colSpan = Math.max(1, Math.min(25 - startCol, startW + dxCols));
+                            }
+                            if (dir.includes('w')) {
+                                const newCol = Math.max(1, Math.min(rightEdge - 1, startCol + dxCols));
+                                w.col = newCol;
+                                w.colSpan = rightEdge - newCol;
+                            }
+                            if (dir.includes('s')) {
+                                w.rowSpan = Math.max(1, Math.min(13 - startRow, startH + dyRows));
+                            }
+                            if (dir.includes('n')) {
+                                const newRow = Math.max(1, Math.min(bottomEdge - 1, startRow + dyRows));
+                                w.row = newRow;
+                                w.rowSpan = bottomEdge - newRow;
+                            }
+
+                            card.style.gridColumn = `${w.col} / span ${w.colSpan}`;
+                            card.style.gridRow = `${w.row} / span ${w.rowSpan}`;
+                            sizeBadge.textContent = `${w.colSpan}×${w.rowSpan}`;
+                        };
+
+                        const onUp = () => {
+                            window.removeEventListener('pointermove', onMove);
+                            window.removeEventListener('pointerup', onUp);
+                            card.draggable = true;
+                            markDirty();
+                            renderCanvas();
+                            renderInspector();
+                        };
+
+                        window.addEventListener('pointermove', onMove);
+                        window.addEventListener('pointerup', onUp);
+                    });
+
+                    card.appendChild(handle);
+                });
+
+                card.appendChild(header);
+                if (!isCompact && w.type === 'notes' && w.config?.text) {
+                    const preview = document.createElement('div');
+                    preview.className = 'text-[11px] text-white/85 truncate my-1';
+                    preview.textContent = w.config.text;
+                    card.appendChild(preview);
+                }
+                if (!isCompact) {
+                    card.appendChild(footer);
+                }
+                canvas.appendChild(card);
+            });
+        }
+
+        function updateContextualSettings(widget) {
+            const t = widget ? widget.type : null;
+            document.getElementById('cfg-empty').classList.toggle('hidden', Boolean(t && ['clock', 'weather', 'weather-pill', 'hebcal', 'ical', 'display'].includes(t)));
+            document.getElementById('cfg-location').classList.toggle('hidden', !(t === 'clock' || t === 'weather'));
+            document.getElementById('cfg-weather-metrics').classList.toggle('hidden', !(t === 'weather' || t === 'weather-pill'));
+            document.getElementById('cfg-hebcal').classList.toggle('hidden', t !== 'hebcal');
+            document.getElementById('cfg-night-mode').classList.toggle('hidden', t !== 'display');
+            document.getElementById('cfg-ical').classList.toggle('hidden', t !== 'ical');
+        }
+
+        function renderInspector() {
+            const box = document.getElementById('widget-inspector');
+            const w = currentSettings.LAYOUT_WIDGETS.find(x => x.id === selectedWidgetId);
+            updateContextualSettings(w);
+            if (!w) {
+                box.classList.add('hidden');
+                return;
+            }
+            box.classList.remove('hidden');
+            const meta = WIDGET_CATALOG.find(c => c.type === w.type) || WIDGET_CATALOG[0];
+            document.getElementById('inspector-name').textContent = `${meta.icon} ${meta.label}`;
+            document.getElementById('insp-col').value = w.col;
+            document.getElementById('insp-row').value = w.row;
+            document.getElementById('insp-colspan').value = w.colSpan;
+            document.getElementById('insp-rowspan').value = w.rowSpan;
+
+            const notesBox = document.getElementById('insp-notes-config');
+            if (w.type === 'notes') {
+                notesBox.classList.remove('hidden');
+                document.getElementById('insp-note-text').value = w.config?.text || '';
+            } else {
+                notesBox.classList.add('hidden');
+            }
+
+            const wpBox = document.getElementById('insp-weather-pill-config');
+            if (w.type === 'weather-pill') {
+                wpBox.classList.remove('hidden');
+                document.getElementById('insp-weather-metric').value = w.config?.metric || 'temp';
+            } else {
+                wpBox.classList.add('hidden');
+            }
+        }
+
+        /* ======================================================================
+           SETTINGS FORM & iCAL SOURCES
+           ====================================================================== */
+        function syncFormFromSettings() {
+            document.getElementById('set-location-name').value = currentSettings.LOCATION_NAME;
+            document.getElementById('set-latitude').value = currentSettings.LATITUDE;
+            document.getElementById('set-longitude').value = currentSettings.LONGITUDE;
+            document.getElementById('set-timezone').value = currentSettings.TIMEZONE;
+            document.getElementById('set-temp-unit').value = currentSettings.TEMP_UNIT;
+            document.getElementById('set-use-24h').value = String(Boolean(currentSettings.USE_24_HOUR));
+
+            const wm = currentSettings.WEATHER_METRICS || DEFAULT_SETTINGS.WEATHER_METRICS;
+            document.getElementById('wm-feels').checked = wm.SHOW_FEELS_LIKE !== false;
+            document.getElementById('wm-rain').checked = wm.SHOW_PRECIPITATION !== false;
+            document.getElementById('wm-uv').checked = wm.SHOW_UV !== false;
+            document.getElementById('wm-aqi').checked = wm.SHOW_AQI !== false;
+            document.getElementById('wm-sun').checked = wm.SHOW_SUNRISE_SUNSET !== false;
+            document.getElementById('wm-wind').checked = Boolean(wm.SHOW_WIND);
+            document.getElementById('wm-humidity').checked = Boolean(wm.SHOW_HUMIDITY);
+            document.getElementById('wm-alerts').checked = wm.SHOW_ALERTS !== false;
+
+            document.getElementById('set-hebcal-enabled').checked = Boolean(currentSettings.HEBCAL_ENABLED);
+            document.getElementById('set-candle-mins').value = currentSettings.CANDLE_LIGHTING_MINS;
+            document.getElementById('set-havdalah-mins').value = currentSettings.HAVDALAH_MINS;
+            document.getElementById('set-hebcal-max').value = currentSettings.MAX_CALENDAR_ITEMS;
+            document.getElementById('set-israel-schedule').checked = Boolean(currentSettings.ISRAEL_SCHEDULE);
+
+            document.getElementById('set-night-enabled').checked = Boolean(currentSettings.NIGHT_MODE_ENABLED);
+            document.getElementById('set-night-start').value = currentSettings.NIGHT_START_HOUR;
+            document.getElementById('set-bedside-start').value = currentSettings.BEDSIDE_START_HOUR;
+            document.getElementById('set-night-end').value = currentSettings.NIGHT_END_HOUR;
+
+            document.getElementById('set-ical-enabled').checked = Boolean(currentSettings.ICAL_ENABLED);
+            document.getElementById('set-ical-window').value = currentSettings.ICAL_WINDOW_HOURS;
+            document.getElementById('set-ical-max').value = currentSettings.ICAL_MAX_ITEMS;
+
+            renderIcalSources();
+        }
+
+        function renderIcalSources() {
+            const list = document.getElementById('ical-sources-list');
+            list.innerHTML = '';
+
+            if (!currentSettings.ICAL_SOURCES.length) {
+                list.innerHTML = '<div class="text-xs text-slate-400 italic py-2">No .ical / .ics calendars added yet. Drop a file or add a URL above.</div>';
+                return;
+            }
+
+            currentSettings.ICAL_SOURCES.forEach((src, idx) => {
+                const row = document.createElement('div');
+                row.className = 'flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-900/65 border border-white/10 text-xs';
+
+                const info = document.createElement('div');
+                info.className = 'flex items-center gap-2.5 min-w-0 flex-1';
+                const subtitle = src.type === 'inline'
+                    ? `Embedded .ics file (${countIcalEvents(src.icsText)} events)`
+                    : `URL: ${src.url}`;
+
+                info.innerHTML = `
+                    <span class="w-3 h-3 rounded-full shrink-0" style="background:${src.color || '#38bdf8'}"></span>
+                    <div class="min-w-0">
+                        <div class="font-semibold text-white truncate">${escapeHtml(src.name || 'Calendar')}</div>
+                        <div class="text-slate-400 truncate">${escapeHtml(subtitle)}</div>
+                    </div>
+                `;
+
+                const actions = document.createElement('div');
+                actions.className = 'flex items-center gap-2.5';
+
+                const toggle = document.createElement('input');
+                toggle.type = 'checkbox';
+                toggle.checked = src.enabled !== false;
+                toggle.className = 'w-4 h-4 accent-sky-400 cursor-pointer';
+                toggle.title = 'Enable / Disable';
+                toggle.addEventListener('change', () => {
+                    src.enabled = toggle.checked;
+                    markDirty();
+                });
+
+                const rmBtn = document.createElement('button');
+                rmBtn.type = 'button';
+                rmBtn.className = 'px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-200 font-semibold transition';
+                rmBtn.textContent = 'Remove';
+                rmBtn.addEventListener('click', () => {
+                    currentSettings.ICAL_SOURCES.splice(idx, 1);
+                    markDirty();
+                    renderIcalSources();
+                });
+
+                actions.appendChild(toggle);
+                actions.appendChild(rmBtn);
+                row.appendChild(info);
+                row.appendChild(actions);
+                list.appendChild(row);
+            });
+        }
+
+        function escapeHtml(str) {
+            return String(str).replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+        }
+
+        function handleIcalFiles(files) {
+            Array.from(files).forEach(file => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const text = String(reader.result || '');
+                    const calNameMatch = text.match(/X-WR-CALNAME:([^\r\n]+)/i);
+                    const name = calNameMatch ? calNameMatch[1].trim() : file.name.replace(/\.(ics|ical)$/i, '');
+                    currentSettings.ICAL_SOURCES.push({
+                        id: `ical-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+                        name,
+                        type: 'inline',
+                        icsText: text,
+                        color: '#34d399',
+                        enabled: true
+                    });
+                    markDirty();
+                    renderIcalSources();
+                    showToast(`Added "${name}" (${countIcalEvents(text)} events)`, '📅');
+                };
+                reader.readAsText(file);
+            });
+        }
+
+        /* ======================================================================
+           SAVE SETTINGS TO BROWSER STORAGE (READ BY index.html)
+           ====================================================================== */
+        function saveSettings() {
+            currentSettings.UPDATED_AT = Date.now();
+            try {
+                localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(currentSettings));
+                markDirty(false);
+                showToast('Settings saved!', '💾');
+            } catch {
+                showToast('Failed to save settings to browser storage.', '⚠️');
+            }
+        }
+
+        /* ======================================================================
+           WIRE UP EVENTS & INITIALIZE
+           ====================================================================== */
+        function initEvents() {
+            // Save / Reset
+            document.getElementById('btn-save-settings').addEventListener('click', saveSettings);
+            document.getElementById('btn-reset-defaults').addEventListener('click', () => {
+                if (!confirm('Reset all settings and layout to defaults?')) return;
+                currentSettings = mergeSettings(DEFAULT_SETTINGS);
+                selectedWidgetId = currentSettings.LAYOUT_WIDGETS[0]?.id || null;
+                syncFormFromSettings();
+                renderCanvas();
+                renderInspector();
+                markDirty();
+                showToast('Reset to defaults (click Save Settings to apply)', '↺');
+            });
+            document.getElementById('btn-reset-layout').addEventListener('click', () => {
+                currentSettings.LAYOUT_WIDGETS = structuredClone(DEFAULT_SETTINGS.LAYOUT_WIDGETS);
+                selectedWidgetId = currentSettings.LAYOUT_WIDGETS[0]?.id || null;
+                markDirty();
+                renderCanvas();
+                renderInspector();
+            });
+
+            // Inspector inputs
+            ['insp-col', 'insp-row', 'insp-colspan', 'insp-rowspan'].forEach(id => {
+                document.getElementById(id).addEventListener('input', () => {
+                    const w = currentSettings.LAYOUT_WIDGETS.find(x => x.id === selectedWidgetId);
+                    if (!w) return;
+                    w.col = Number(document.getElementById('insp-col').value);
+                    w.row = Number(document.getElementById('insp-row').value);
+                    w.colSpan = Number(document.getElementById('insp-colspan').value);
+                    w.rowSpan = Number(document.getElementById('insp-rowspan').value);
+                    clampWidget(w);
+                    markDirty();
+                    renderCanvas();
+                });
+            });
+
+            document.getElementById('insp-note-text').addEventListener('input', (e) => {
+                const w = currentSettings.LAYOUT_WIDGETS.find(x => x.id === selectedWidgetId);
+                if (!w) return;
+                w.config = w.config || {};
+                w.config.text = e.target.value;
+                markDirty();
+                renderCanvas();
+            });
+
+            document.getElementById('insp-weather-metric').addEventListener('change', (e) => {
+                const w = currentSettings.LAYOUT_WIDGETS.find(x => x.id === selectedWidgetId);
+                if (!w) return;
+                w.config = w.config || {};
+                w.config.metric = e.target.value;
+                markDirty();
+                renderCanvas();
+            });
+
+            document.getElementById('btn-delete-selected').addEventListener('click', () => {
+                currentSettings.LAYOUT_WIDGETS = currentSettings.LAYOUT_WIDGETS.filter(x => x.id !== selectedWidgetId);
+                selectedWidgetId = null;
+                markDirty();
+                renderCanvas();
+                renderInspector();
+            });
+
+            // General settings bindings
+            const bindInput = (id, key, transform = v => v) => {
+                const el = document.getElementById(id);
+                const handler = () => {
+                    currentSettings[key] = transform(el.type === 'checkbox' ? el.checked : el.value);
+                    markDirty();
+                };
+                el.addEventListener('input', handler);
+                el.addEventListener('change', handler);
+            };
+            bindInput('set-location-name', 'LOCATION_NAME');
+            bindInput('set-latitude', 'LATITUDE', Number);
+            bindInput('set-longitude', 'LONGITUDE', Number);
+            bindInput('set-timezone', 'TIMEZONE');
+            bindInput('set-temp-unit', 'TEMP_UNIT');
+            bindInput('set-use-24h', 'USE_24_HOUR', v => v === 'true');
+
+            const bindWeatherMetric = (id, metricKey) => {
+                const el = document.getElementById(id);
+                el.addEventListener('change', () => {
+                    currentSettings.WEATHER_METRICS = currentSettings.WEATHER_METRICS || structuredClone(DEFAULT_SETTINGS.WEATHER_METRICS);
+                    currentSettings.WEATHER_METRICS[metricKey] = el.checked;
+                    markDirty();
+                });
+            };
+            bindWeatherMetric('wm-feels', 'SHOW_FEELS_LIKE');
+            bindWeatherMetric('wm-rain', 'SHOW_PRECIPITATION');
+            bindWeatherMetric('wm-uv', 'SHOW_UV');
+            bindWeatherMetric('wm-aqi', 'SHOW_AQI');
+            bindWeatherMetric('wm-sun', 'SHOW_SUNRISE_SUNSET');
+            bindWeatherMetric('wm-wind', 'SHOW_WIND');
+            bindWeatherMetric('wm-humidity', 'SHOW_HUMIDITY');
+            bindWeatherMetric('wm-alerts', 'SHOW_ALERTS');
+
+            bindInput('set-hebcal-enabled', 'HEBCAL_ENABLED', Boolean);
+            bindInput('set-candle-mins', 'CANDLE_LIGHTING_MINS', Number);
+            bindInput('set-havdalah-mins', 'HAVDALAH_MINS', Number);
+            bindInput('set-hebcal-max', 'MAX_CALENDAR_ITEMS', Number);
+            bindInput('set-israel-schedule', 'ISRAEL_SCHEDULE', Boolean);
+
+            bindInput('set-night-enabled', 'NIGHT_MODE_ENABLED', Boolean);
+            bindInput('set-night-start', 'NIGHT_START_HOUR', Number);
+            bindInput('set-bedside-start', 'BEDSIDE_START_HOUR', Number);
+            bindInput('set-night-end', 'NIGHT_END_HOUR', Number);
+
+            bindInput('set-ical-enabled', 'ICAL_ENABLED', Boolean);
+            bindInput('set-ical-window', 'ICAL_WINDOW_HOURS', Number);
+            bindInput('set-ical-max', 'ICAL_MAX_ITEMS', Number);
+
+            // Geolocation helper
+            document.getElementById('btn-geolocate').addEventListener('click', () => {
+                if (!navigator.geolocation) {
+                    showToast('Geolocation not supported in this browser.', '⚠️');
+                    return;
+                }
+                navigator.geolocation.getCurrentPosition(pos => {
+                    currentSettings.LATITUDE = Number(pos.coords.latitude.toFixed(4));
+                    currentSettings.LONGITUDE = Number(pos.coords.longitude.toFixed(4));
+                    currentSettings.TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || currentSettings.TIMEZONE;
+                    syncFormFromSettings();
+                    markDirty();
+                    showToast('Updated coordinates & timezone!', '📡');
+                }, () => showToast('Location permission denied.', '⚠️'));
+            });
+
+            // iCal Dropzone & URL
+            const dropzone = document.getElementById('ical-dropzone');
+            const fileInput = document.getElementById('input-ical-file');
+            dropzone.addEventListener('click', () => fileInput.click());
+            dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('border-sky-400'); });
+            dropzone.addEventListener('dragleave', () => dropzone.classList.remove('border-sky-400'));
+            dropzone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropzone.classList.remove('border-sky-400');
+                if (e.dataTransfer.files?.length) handleIcalFiles(e.dataTransfer.files);
+            });
+            fileInput.addEventListener('change', (e) => {
+                if (e.target.files?.length) handleIcalFiles(e.target.files);
+                fileInput.value = '';
+            });
+
+            document.getElementById('btn-add-ical-url').addEventListener('click', () => {
+                const name = document.getElementById('ical-url-name').value.trim() || 'iCal Feed';
+                const url = document.getElementById('ical-url-input').value.trim();
+                const color = document.getElementById('ical-url-color').value;
+                if (!url) {
+                    showToast('Please enter an .ics / .ical URL.', '⚠️');
+                    return;
+                }
+                currentSettings.ICAL_SOURCES.push({
+                    id: `ical-${Date.now().toString(36)}`,
+                    name,
+                    type: 'url',
+                    url,
+                    color,
+                    enabled: true
+                });
+                document.getElementById('ical-url-name').value = '';
+                document.getElementById('ical-url-input').value = '';
+                markDirty();
+                renderIcalSources();
+                showToast(`Added "${name}" URL`, '📅');
+            });
+        }
+
+        renderPalette();
+        syncFormFromSettings();
+        renderCanvas();
+        renderInspector();
+        initEvents();
+    </script>
+</body>
+</html>

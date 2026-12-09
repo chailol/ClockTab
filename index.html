@@ -1,0 +1,1577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clock</title>
+
+    <!-- Load User Settings (edited via settings.html) -->
+    <script>
+        const baseDefaults = {
+            UPDATED_AT: 0,
+            LOCATION_NAME: 'Teaneck, NJ',
+            LATITUDE: 40.8976,
+            LONGITUDE: -74.0154,
+            TIMEZONE: 'America/New_York',
+            TEMP_UNIT: 'fahrenheit',
+            USE_24_HOUR: false,
+            WEATHER_METRICS: {
+                SHOW_FEELS_LIKE: true,
+                SHOW_PRECIPITATION: true,
+                SHOW_UV: true,
+                SHOW_AQI: true,
+                SHOW_SUNRISE_SUNSET: true,
+                SHOW_WIND: false,
+                SHOW_HUMIDITY: false,
+                SHOW_ALERTS: true
+            },
+            HEBCAL_ENABLED: true,
+            CANDLE_LIGHTING_MINS: 18,
+            HAVDALAH_MINS: 5,
+            ISRAEL_SCHEDULE: false,
+            MAX_CALENDAR_ITEMS: 5,
+            ICAL_ENABLED: true,
+            ICAL_WINDOW_HOURS: 48,
+            ICAL_MAX_ITEMS: 5,
+            ICAL_SOURCES: [],
+            NIGHT_MODE_ENABLED: true,
+            NIGHT_START_HOUR: 22,
+            BEDSIDE_START_HOUR: 23,
+            NIGHT_END_HOUR: 6,
+            LAYOUT_WIDGETS: [
+                { id: 'w-hebcal',      type: 'hebcal',      col: 1,  row: 1, colSpan: 6,  rowSpan: 6, config: {} },
+                { id: 'w-ical',        type: 'ical',        col: 1,  row: 7, colSpan: 6,  rowSpan: 6, config: {} },
+                { id: 'w-clock',       type: 'clock',       col: 7,  row: 3, colSpan: 12, rowSpan: 4, config: {} },
+                { id: 'w-weather',     type: 'weather',     col: 7,  row: 7, colSpan: 12, rowSpan: 4, config: {} },
+                { id: 'w-soundscapes', type: 'soundscapes', col: 21, row: 3, colSpan: 4,  rowSpan: 6, config: {} },
+                { id: 'w-display',     type: 'display',     col: 21, row: 9, colSpan: 4,  rowSpan: 4, config: {} }
+            ]
+        };
+        let activeSettings = Object.assign({}, baseDefaults);
+        try {
+            const rawLocal = localStorage.getItem('echo_dashboard_user_settings_v1');
+            if (rawLocal) {
+                const parsedLocal = JSON.parse(rawLocal);
+                if (parsedLocal && typeof parsedLocal === 'object') {
+                    activeSettings = Object.assign({}, baseDefaults, parsedLocal);
+                    activeSettings.WEATHER_METRICS = Object.assign({}, baseDefaults.WEATHER_METRICS, parsedLocal.WEATHER_METRICS || {});
+                }
+            }
+        } catch {}
+        window.USER_SETTINGS = activeSettings;
+        const USER_SETTINGS = window.USER_SETTINGS;
+        window.addEventListener('storage', (e) => {
+            if (e.key === 'echo_dashboard_user_settings_v1') {
+                location.reload();
+            }
+        });
+    </script>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Tone.js for Ambient Soundscapes -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;900&display=swap');
+
+        :root {
+            --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        body {
+            font-family: var(--font-sans);
+            background-color: #090d16;
+            color: #ffffff;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+
+        .text-shadow-heavy {
+            text-shadow: 0 4px 14px rgba(0, 0, 0, 0.75), 0 0 36px rgba(0, 0, 0, 0.55);
+        }
+
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.48);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.45), inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
+        }
+
+        .glass-pill {
+            background: rgba(15, 23, 42, 0.45);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 6px 20px -4px rgba(0, 0, 0, 0.4), inset 0 1px 0 0 rgba(255, 255, 255, 0.1);
+        }
+
+        .bg-layer {
+            position: absolute;
+            inset: 0;
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+            transition: opacity 1.4s ease-in-out;
+            will-change: opacity;
+        }
+
+        #dashboard-root {
+            transition: transform 2.5s ease-in-out;
+            will-change: transform;
+        }
+
+        #night-overlay {
+            background: radial-gradient(circle at center, rgba(15, 8, 0, 0.55) 0%, rgba(0, 0, 0, 0.85) 100%);
+            transition: opacity 1.5s ease-in-out;
+            pointer-events: none;
+        }
+
+        /* Deep Red/Amber Bedside Clock Mode for Night-Vision Preservation */
+        body.bedside-mode #bg-layer-1,
+        body.bedside-mode #bg-layer-2 {
+            opacity: 0.08 !important;
+            filter: grayscale(100%) brightness(0.3);
+        }
+        body.bedside-mode #night-overlay {
+            background: radial-gradient(circle at center, rgba(20, 3, 0, 0.88) 0%, rgba(0, 0, 0, 0.97) 100%);
+            opacity: 1 !important;
+        }
+        body.bedside-mode #dashboard-root {
+            filter: sepia(100%) hue-rotate(-38deg) saturate(420%) brightness(0.68);
+        }
+        body.bedside-mode #control-dock {
+            opacity: 0.45;
+            filter: sepia(100%) hue-rotate(-38deg) saturate(350%) brightness(0.65);
+        }
+        body.bedside-mode #control-dock:hover {
+            opacity: 0.95;
+        }
+
+        #control-dock {
+            opacity: 0.85;
+            transition: opacity 0.25s ease, transform 0.25s ease;
+        }
+        #control-dock:hover,
+        #control-dock:focus-within {
+            opacity: 1;
+        }
+
+        /* Modular 24x12 Widget Grid */
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(24, minmax(0, 1fr));
+            grid-template-rows: repeat(12, minmax(0, 1fr));
+            gap: clamp(0.2rem, 0.45vw, 0.5rem);
+        }
+        @media (max-width: 639px) {
+            .dashboard-grid {
+                display: flex;
+                flex-direction: column;
+                overflow-y: auto;
+                gap: 0.75rem;
+            }
+        }
+        .widget-shell {
+            min-width: 0;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            container-type: size;
+        }
+        @media (max-width: 639px) {
+            .widget-shell {
+                container-type: inline-size;
+                min-height: 5.5rem;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
+    </style>
+</head>
+<body class="h-screen w-screen relative overflow-hidden">
+
+    <!-- Dual Cross-Fading Background Wallpaper Layers -->
+    <div id="bg-layer-1" class="bg-layer opacity-100 z-0"></div>
+    <div id="bg-layer-2" class="bg-layer opacity-0 z-0"></div>
+
+    <!-- Night Dimming & Bedside Vignette Overlay -->
+    <div id="night-overlay" class="fixed inset-0 opacity-0 z-10"></div>
+
+    <!-- Full-Screen Blackout Sleep Overlay -->
+    <div id="blackout-overlay" class="hidden fixed inset-0 bg-black z-50 cursor-pointer flex items-center justify-center">
+        <span class="text-white/20 text-xs uppercase tracking-widest select-none">Tap anywhere to wake</span>
+    </div>
+
+    <!-- Top-Right Offline Badge -->
+    <div id="network-offline-pill" class="hidden fixed top-4 right-4 sm:top-5 sm:right-6 z-40 pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-500/30 border border-red-400/50 text-red-100 text-xs font-semibold animate-pulse">
+        <span class="w-2 h-2 rounded-full bg-red-400"></span>
+        <span>Offline</span>
+    </div>
+
+    <!-- Main Modular Dashboard Container -->
+    <main id="dashboard-root" class="relative z-20 h-full w-full p-3 sm:p-4 md:p-5">
+        <div id="dashboard-grid" class="dashboard-grid h-full w-full"></div>
+    </main>
+
+    <script>
+        /* ==========================================================================
+           INTERNAL CONFIGURATION (MAPPED FROM USER_SETTINGS ABOVE)
+           ========================================================================== */
+        const CONFIG = {
+            LOCATION: {
+                NAME: USER_SETTINGS.LOCATION_NAME,
+                LAT: Number(USER_SETTINGS.LATITUDE),
+                LON: Number(USER_SETTINGS.LONGITUDE)
+            },
+            TEMP_UNIT: USER_SETTINGS.TEMP_UNIT,
+            LOCALE: 'en-US',
+            TIMEZONE: USER_SETTINGS.TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
+            USE_24_HOUR: USER_SETTINGS.USE_24_HOUR,
+
+            HEBCAL: {
+                ENABLED: USER_SETTINGS.HEBCAL_ENABLED,
+                CANDLE_LIGHTING_MINS: USER_SETTINGS.CANDLE_LIGHTING_MINS,
+                HAVDALAH_MINS: USER_SETTINGS.HAVDALAH_MINS,
+                ISRAEL: USER_SETTINGS.ISRAEL_SCHEDULE,
+                MAX_ITEMS: USER_SETTINGS.MAX_CALENDAR_ITEMS
+            },
+
+            ICAL: {
+                ENABLED: USER_SETTINGS.ICAL_ENABLED !== false,
+                WINDOW_HOURS: Number(USER_SETTINGS.ICAL_WINDOW_HOURS) || 48,
+                MAX_ITEMS: Number(USER_SETTINGS.ICAL_MAX_ITEMS) || 5,
+                SOURCES: Array.isArray(USER_SETTINGS.ICAL_SOURCES) ? USER_SETTINGS.ICAL_SOURCES : []
+            },
+
+            NIGHT_MODE: {
+                ENABLED: USER_SETTINGS.NIGHT_MODE_ENABLED,
+                START_HOUR: USER_SETTINGS.NIGHT_START_HOUR,
+                BEDSIDE_START_HOUR: USER_SETTINGS.BEDSIDE_START_HOUR,
+                END_HOUR: USER_SETTINGS.NIGHT_END_HOUR
+            },
+
+            PIXEL_SHIFT: {
+                ENABLED: true,
+                MAX_OFFSET_PX: 4,
+                INTERVAL_MS: 15 * 60 * 1000
+            },
+
+            CLOCK_INTERVAL_MS: 1000,
+            WEATHER_INTERVAL_MS: 10 * 60 * 1000,
+            FETCH_TIMEOUT_MS: 8000,
+            STORAGE_KEY: 'echo_dashboard_cache_v5',
+
+            SOUND: {
+                VOLUME_DB: -18,
+                CHIME_VOLUME_DB: -10
+            },
+
+            FALLBACK_WALLPAPERS: [
+                'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1920&q=85',
+                'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?auto=format&fit=crop&w=1920&q=85',
+                'https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=1920&q=85',
+                'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1920&q=85'
+            ],
+
+            WEATHER_WALLPAPERS: {
+                clear: [
+                    'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1472214103451-9374bd1c798e?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1426604966848-d7adacbd02bff?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1533240332313-0db49b454ad5?auto=format&fit=crop&w=1920&q=85'
+                ],
+                cloudy: [
+                    'https://images.unsplash.com/photo-1534088568595-a066f410bcda?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1483728642387-6c3bdd6c93e5?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1501785888041-af3ef285b470?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1920&q=85'
+                ],
+                rain: [
+                    'https://images.unsplash.com/photo-1515694346937-94d85e41e6f0?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1534274988757-a28bf1a57c17?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1519692933481-e162a57d6721?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1511497584788-876761142212?auto=format&fit=crop&w=1920&q=85'
+                ],
+                snow: [
+                    'https://images.unsplash.com/photo-1491002052546-bf38f186af56?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1483664852095-d6cc6870702d?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1454496522488-7a8e488e8606?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1769934536218-e6a36c0e301d?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1755914450519-b5faca7eeeb8?auto=format&fit=crop&w=1920&q=85'
+                ],
+                night: [
+                    'https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1475274047050-1d0c0975c63e?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1488866022504-f2584929ca5f?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1571371867188-fdc3f1f8e62d?auto=format&fit=crop&w=1920&q=85',
+                    'https://images.unsplash.com/photo-1632296773703-3cacf60a3ac4?auto=format&fit=crop&w=1920&q=85'
+                ]
+            }
+        };
+
+        /* ==========================================================================
+           MODULAR WIDGET LAYOUT RENDERER
+           ========================================================================== */
+        function createWidgetMarkup(w) {
+            switch (w.type) {
+                case 'clock': {
+                    const vAlign = (w.row || 1) <= 4 ? 'items-end pb-1' : 'items-center';
+                    return `
+                        <div id="hero-content" class="h-full w-full flex ${vAlign} justify-center text-center text-shadow-heavy p-1">
+                            <div class="flex items-center justify-center gap-[3cqw]">
+                                <div aria-live="polite" class="flex flex-col items-center justify-center leading-none border-r border-white/25 pr-[3cqw] py-1">
+                                    <span id="date-month" style="font-size: clamp(0.8rem, min(4cqw, 13cqh), 1.5rem);" class="font-bold uppercase tracking-widest text-amber-200/95">---</span>
+                                    <span id="date-day" style="font-size: clamp(1.25rem, min(7cqw, 22cqh), 2.75rem);" class="font-black tracking-tight tabular-nums mt-0.5">--</span>
+                                </div>
+                                <div aria-live="off" class="flex items-baseline gap-[1.2cqw]">
+                                    <div id="time" style="font-size: clamp(2.5rem, min(17cqw, 52cqh), 7.5rem);" class="font-black leading-none tracking-tight tabular-nums">--:--</div>
+                                    <div id="ampm" style="font-size: clamp(0.9rem, min(4.5cqw, 14cqh), 1.75rem);" class="font-bold opacity-90"></div>
+                                </div>
+                            </div>
+                        </div>`;
+                }
+                case 'weather': {
+                    const vAlign = (w.row || 1) >= 6 ? 'justify-start pt-1' : 'justify-center';
+                    return `
+                        <div aria-live="polite" aria-label="Current weather and environmental conditions" class="h-full w-full flex flex-col items-center ${vAlign} gap-2.5 text-center text-shadow-heavy p-1">
+                            <div class="glass-pill inline-flex items-center justify-center gap-2 px-3.5 py-1 rounded-full">
+                                <span id="weather-icon" class="text-lg sm:text-xl" aria-hidden="true">🌡️</span>
+                                <span id="weather-temp" class="text-xl sm:text-2xl font-bold tracking-tight tabular-nums">--°</span>
+                                <span class="h-4 w-px bg-white/25 mx-0.5" aria-hidden="true"></span>
+                                <span id="weather-desc" class="text-xs sm:text-sm md:text-base font-medium text-white/95">Loading weather...</span>
+                            </div>
+                            <div class="flex flex-wrap justify-center gap-1.5 w-full">
+                                <span id="pill-feels" class="glass-pill px-2.5 py-0.5 rounded-full text-xs font-medium text-white/90 tabular-nums">Feels --°</span>
+                                <span id="pill-rain" class="glass-pill px-2.5 py-0.5 rounded-full text-xs font-medium text-sky-200 tabular-nums">💧 --%</span>
+                                <span id="pill-uv" class="glass-pill px-2.5 py-0.5 rounded-full text-xs font-medium text-amber-200 tabular-nums">☀️ UV --</span>
+                                <span id="pill-aqi" class="glass-pill px-2.5 py-0.5 rounded-full text-xs font-medium text-emerald-200 tabular-nums">🍃 AQI --</span>
+                                <span id="pill-sun" class="glass-pill px-2.5 py-0.5 rounded-full text-xs font-medium text-orange-200 tabular-nums">🌅 --:--</span>
+                                <span id="pill-wind" class="hidden glass-pill px-2.5 py-0.5 rounded-full text-xs font-medium text-teal-200 tabular-nums">💨 --</span>
+                                <span id="pill-humidity" class="hidden glass-pill px-2.5 py-0.5 rounded-full text-xs font-medium text-indigo-200 tabular-nums">💦 --%</span>
+                            </div>
+                            <div id="weather-alert-pill" class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/25 border border-amber-300/50 text-amber-100 text-xs font-semibold shadow-lg backdrop-blur-md">
+                                <span id="weather-alert-icon">⚠️</span>
+                                <span id="weather-alert-text">Frost Advisory</span>
+                            </div>
+                        </div>`;
+                }
+                case 'hebcal':
+                    return `
+                        <section id="hebcal-card" aria-live="polite" aria-label="Jewish calendar and Shabbat times" class="h-full w-full overflow-y-auto pointer-events-auto">
+                            <div id="hebcal-events-list" class="flex flex-col gap-[clamp(0.35rem,1vh,0.7rem)] text-[clamp(0.75rem,min(1.05vw,2.2vh),1.15rem)] text-white/95">
+                                <div class="glass-panel rounded-2xl px-3 py-2 text-white/60">Loading schedule...</div>
+                            </div>
+                        </section>`;
+                case 'ical':
+                    return `
+                        <section id="ical-card" aria-live="polite" aria-label="Custom iCal calendar events" class="h-full w-full overflow-y-auto pointer-events-auto">
+                            <div id="ical-events-list" class="flex flex-col gap-[clamp(0.35rem,1vh,0.7rem)] text-[clamp(0.75rem,min(1.05vw,2.2vh),1.15rem)] text-white/95"></div>
+                        </section>`;
+                case 'weather-pill': {
+                    const metric = (w.config && w.config.metric) || 'temp';
+                    const labels = {
+                        temp: '🌡️ --°',
+                        feels: 'Feels --°',
+                        rain: '💧 --%',
+                        uv: '☀️ UV --',
+                        aqi: '🍃 AQI --',
+                        sun: '🌅 --:--',
+                        wind: '💨 --',
+                        humidity: '💦 --%'
+                    };
+                    return `
+                        <div class="h-full w-full flex items-center justify-center p-1">
+                            <div data-weather-metric="${metric}" class="weather-pill-widget glass-pill inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded-full text-xs sm:text-sm font-semibold text-white/95 tabular-nums shadow-lg">
+                                ${labels[metric] || '🌡️ --°'}
+                            </div>
+                        </div>`;
+                }
+                case 'soundscapes': {
+                    const align = (w.col || 1) > 12 ? 'justify-end' : (w.col || 1) <= 2 ? 'justify-start' : 'justify-center';
+                    return `
+                        <div class="h-full w-full flex items-center ${align}">
+                            <div class="glass-panel rounded-2xl p-2 flex flex-col items-stretch gap-1.5 shadow-xl w-28 sm:w-32 text-xs sm:text-sm font-medium">
+                                <button type="button" data-sound="white" class="sound-btn w-full px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/25 active:scale-95 transition text-center" title="White Noise">💨 White</button>
+                                <button type="button" data-sound="fan" class="sound-btn w-full px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/25 active:scale-95 transition text-center" title="Box Fan">🌀 Fan</button>
+                                <button type="button" data-sound="brown" class="sound-btn w-full px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/25 active:scale-95 transition text-center" title="Brown Noise">🌊 Brown</button>
+                                <button type="button" data-sound="rain" class="sound-btn w-full px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/25 active:scale-95 transition text-center" title="Rainfall">🌧️ Rain</button>
+                                <button type="button" data-sound="bowl" class="sound-btn w-full px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/25 active:scale-95 transition text-center" title="Singing Bowls">🔔 Bowl</button>
+                                <button type="button" data-sound="forks" class="sound-btn w-full px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/25 active:scale-95 transition text-center" title="Tuning Forks">🔱 Forks</button>
+                            </div>
+                        </div>`;
+                }
+                case 'display': {
+                    const align = (w.col || 1) > 12 ? 'justify-end' : (w.col || 1) <= 2 ? 'justify-start' : 'justify-center';
+                    return `
+                        <div class="h-full w-full flex items-center ${align}">
+                            <div class="glass-panel rounded-2xl p-2 flex flex-col items-stretch gap-1.5 shadow-xl w-28 sm:w-32 text-xs sm:text-sm font-medium">
+                                <button type="button" id="btn-toggle-night" class="w-full px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/25 active:scale-95 transition text-center" title="Toggle Day / Night / Bedside Mode">🌙 Night</button>
+                                <button type="button" id="btn-blackout" class="w-full px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/25 active:scale-95 transition text-center" title="Turn Screen Black">⬛ Off</button>
+                                <button type="button" id="btn-refresh" class="w-full px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/25 active:scale-95 transition text-center" title="Refresh Data"><span id="refresh-icon" class="inline-block transition-transform duration-500">🔄</span></button>
+                            </div>
+                        </div>`;
+                }
+                case 'notes': {
+                    const text = (w.config && w.config.text) ? w.config.text : '';
+                    if (!text.trim()) return '';
+                    const el = document.createElement('div');
+                    el.className = 'glass-panel rounded-2xl px-[3cqw] py-[6cqh] h-full w-full flex items-center justify-center text-center overflow-hidden';
+                    const p = document.createElement('div');
+                    p.style.fontSize = 'clamp(0.75rem, min(4.5cqw, 28cqh), 2.5rem)';
+                    p.className = 'text-white/95 leading-snug font-medium w-full break-words';
+                    p.innerHTML = renderNoteMarkdown(text);
+                    el.appendChild(p);
+                    return el;
+                }
+                default:
+                    return '';
+            }
+        }
+
+        function renderNoteMarkdown(raw) {
+            const esc = String(raw || '').replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+            const lines = esc.split(/\r?\n/);
+            return lines.map(line => {
+                let out = line;
+                if (/^###\s+(.+)$/.test(out)) {
+                    out = out.replace(/^###\s+(.+)$/, '<span class="block text-[1.1em] font-bold">$1</span>');
+                } else if (/^##\s+(.+)$/.test(out)) {
+                    out = out.replace(/^##\s+(.+)$/, '<span class="block text-[1.25em] font-bold">$1</span>');
+                } else if (/^#\s+(.+)$/.test(out)) {
+                    out = out.replace(/^#\s+(.+)$/, '<span class="block text-[1.4em] font-extrabold">$1</span>');
+                } else if (/^[-*]\s+(.+)$/.test(out)) {
+                    out = out.replace(/^[-*]\s+(.+)$/, '<span class="block">• $1</span>');
+                }
+                out = out
+                    .replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-white/15 font-mono text-[0.9em]">$1</code>')
+                    .replace(/\*\*([^*]+)\*\*/g, '<strong class="font-bold text-white">$1</strong>')
+                    .replace(/__([^_]+)__/g, '<strong class="font-bold text-white">$1</strong>')
+                    .replace(/\*([^*]+)\*/g, '<em class="italic">$1</em>')
+                    .replace(/_([^_]+)_/g, '<em class="italic">$1</em>')
+                    .replace(/~~([^~]+)~~/g, '<del class="line-through opacity-75">$1</del>')
+                    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="underline text-sky-300 hover:text-sky-200 pointer-events-auto">$1</a>');
+                return out;
+            }).join('<br>');
+        }
+
+        function mountModularWidgets() {
+            const grid = document.getElementById('dashboard-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            const widgets = Array.isArray(USER_SETTINGS.LAYOUT_WIDGETS) ? USER_SETTINGS.LAYOUT_WIDGETS : [];
+            widgets.forEach(w => {
+                const shell = document.createElement('div');
+                shell.className = 'widget-shell';
+                shell.dataset.widgetId = w.id;
+                shell.dataset.widgetType = w.type;
+                shell.style.gridColumn = `${w.col || 1} / span ${w.colSpan || 2}`;
+                shell.style.gridRow = `${w.row || 1} / span ${w.rowSpan || 2}`;
+                const content = createWidgetMarkup(w);
+                if (typeof content === 'string') {
+                    shell.innerHTML = content;
+                } else if (content instanceof Node) {
+                    shell.appendChild(content);
+                }
+                grid.appendChild(shell);
+            });
+        }
+
+        mountModularWidgets();
+
+        /* ==========================================================================
+           DOM ELEMENT CACHE & APPLICATION STATE
+           ========================================================================== */
+        const DOM = {
+            root: document.getElementById('dashboard-root'),
+            bg1: document.getElementById('bg-layer-1'),
+            bg2: document.getElementById('bg-layer-2'),
+            nightOverlay: document.getElementById('night-overlay'),
+            blackoutOverlay: document.getElementById('blackout-overlay'),
+            networkOfflinePill: document.getElementById('network-offline-pill'),
+            hebcalCard: document.getElementById('hebcal-card'),
+            hebcalEventsList: document.getElementById('hebcal-events-list'),
+            icalCard: document.getElementById('ical-card'),
+            icalEventsList: document.getElementById('ical-events-list'),
+            dateMonth: document.getElementById('date-month'),
+            dateDay: document.getElementById('date-day'),
+            time: document.getElementById('time'),
+            ampm: document.getElementById('ampm'),
+            weatherIcon: document.getElementById('weather-icon'),
+            weatherTemp: document.getElementById('weather-temp'),
+            weatherDesc: document.getElementById('weather-desc'),
+            pillFeels: document.getElementById('pill-feels'),
+            pillRain: document.getElementById('pill-rain'),
+            pillUv: document.getElementById('pill-uv'),
+            pillAqi: document.getElementById('pill-aqi'),
+            pillSun: document.getElementById('pill-sun'),
+            pillWind: document.getElementById('pill-wind'),
+            pillHumidity: document.getElementById('pill-humidity'),
+            weatherAlertPill: document.getElementById('weather-alert-pill'),
+            weatherAlertIcon: document.getElementById('weather-alert-icon'),
+            weatherAlertText: document.getElementById('weather-alert-text'),
+            soundBtns: document.querySelectorAll('.sound-btn'),
+            btnToggleNight: document.getElementById('btn-toggle-night'),
+            btnBlackout: document.getElementById('btn-blackout'),
+            btnRefresh: document.getElementById('btn-refresh'),
+            refreshIcon: document.getElementById('refresh-icon')
+        };
+
+        const state = {
+            activeBgLayer: 1,
+            currentWallpaperUrl: '',
+            weatherCategory: 'clear',
+            isDaytime: true,
+            lastTimeString: '',
+            lastDateKey: '',
+            nightModeOverride: null, // null = auto, 'day' | 'night' | 'bedside'
+            isBlackout: false,
+            ambientMode: 'off',
+            ambientNodes: null,
+            candleLightingTimestamp: null,
+            hebcalItems: [],
+            icalItems: []
+        };
+
+        const WEATHER_CODES = {
+            0: { desc: 'Clear Sky', icon: '☀️', cat: 'clear' },
+            1: { desc: 'Mainly Clear', icon: '🌤️', cat: 'clear' },
+            2: { desc: 'Partly Cloudy', icon: '⛅', cat: 'cloudy' },
+            3: { desc: 'Overcast', icon: '☁️', cat: 'cloudy' },
+            45: { desc: 'Fog', icon: '🌫️', cat: 'cloudy' },
+            48: { desc: 'Rime Fog', icon: '🌫️', cat: 'cloudy' },
+            51: { desc: 'Light Drizzle', icon: '🌦️', cat: 'rain' },
+            53: { desc: 'Drizzle', icon: '🌦️', cat: 'rain' },
+            55: { desc: 'Dense Drizzle', icon: '🌧️', cat: 'rain' },
+            56: { desc: 'Freezing Drizzle', icon: '🌧️', cat: 'rain' },
+            57: { desc: 'Heavy Freezing Drizzle', icon: '🌧️', cat: 'rain' },
+            61: { desc: 'Slight Rain', icon: '🌦️', cat: 'rain' },
+            63: { desc: 'Moderate Rain', icon: '🌧️', cat: 'rain' },
+            65: { desc: 'Heavy Rain', icon: '🌧️', cat: 'rain' },
+            66: { desc: 'Freezing Rain', icon: '🌧️', cat: 'rain' },
+            67: { desc: 'Heavy Freezing Rain', icon: '🌧️', cat: 'rain' },
+            71: { desc: 'Slight Snow', icon: '🌨️', cat: 'snow' },
+            73: { desc: 'Moderate Snow', icon: '❄️', cat: 'snow' },
+            75: { desc: 'Heavy Snow', icon: '❄️', cat: 'snow' },
+            77: { desc: 'Snow Grains', icon: '❄️', cat: 'snow' },
+            80: { desc: 'Light Showers', icon: '🌦️', cat: 'rain' },
+            81: { desc: 'Moderate Showers', icon: '🌧️', cat: 'rain' },
+            82: { desc: 'Violent Showers', icon: '⛈️', cat: 'rain' },
+            85: { desc: 'Light Snow Showers', icon: '🌨️', cat: 'snow' },
+            86: { desc: 'Heavy Snow Showers', icon: '❄️', cat: 'snow' },
+            95: { desc: 'Thunderstorm', icon: '⛈️', cat: 'rain' },
+            96: { desc: 'Storm with Hail', icon: '⛈️', cat: 'rain' },
+            99: { desc: 'Heavy Hail Storm', icon: '⛈️', cat: 'rain' }
+        };
+
+        /* ==========================================================================
+           DATE & TIME FORMATTERS
+           ========================================================================== */
+        const timePartsFormatter = new Intl.DateTimeFormat(CONFIG.LOCALE, {
+            timeZone: CONFIG.TIMEZONE,
+            hour: CONFIG.USE_24_HOUR ? '2-digit' : 'numeric',
+            minute: '2-digit',
+            hour12: !CONFIG.USE_24_HOUR
+        });
+
+        const shortTimeFormatter = new Intl.DateTimeFormat(CONFIG.LOCALE, {
+            timeZone: CONFIG.TIMEZONE,
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: !CONFIG.USE_24_HOUR
+        });
+
+        const monthFormatter = new Intl.DateTimeFormat(CONFIG.LOCALE, {
+            timeZone: CONFIG.TIMEZONE,
+            month: 'short'
+        });
+
+        const dayFormatter = new Intl.DateTimeFormat(CONFIG.LOCALE, {
+            timeZone: CONFIG.TIMEZONE,
+            day: 'numeric'
+        });
+
+        const hebcalDayFormatter = new Intl.DateTimeFormat(CONFIG.LOCALE, {
+            timeZone: CONFIG.TIMEZONE,
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric'
+        });
+
+        const hour24Formatter = new Intl.DateTimeFormat('en-US', {
+            timeZone: CONFIG.TIMEZONE,
+            hour: 'numeric',
+            hour12: false
+        });
+
+        /* ==========================================================================
+           CACHE & NETWORK UTILITIES
+           ========================================================================== */
+        function readCache() {
+            try {
+                const raw = localStorage.getItem(CONFIG.STORAGE_KEY);
+                return raw ? JSON.parse(raw) : {};
+            } catch {
+                return {};
+            }
+        }
+
+        function writeCache(patch) {
+            try {
+                const current = readCache();
+                localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify({ ...current, ...patch }));
+            } catch {
+                // Ignore storage quota errors
+            }
+        }
+
+        async function fetchWithTimeout(url, timeoutMs = CONFIG.FETCH_TIMEOUT_MS) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            try {
+                const response = await fetch(url, { signal: controller.signal });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return await response.json();
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
+        function updateNetworkStatus() {
+            DOM.networkOfflinePill.classList.toggle('hidden', navigator.onLine);
+        }
+
+        /* ==========================================================================
+           CLOCK, DISPLAY MODE (DAY / NIGHT / BEDSIDE) & CANDLE COUNTDOWN
+           ========================================================================== */
+        function getConfiguredHour(now) {
+            const h = parseInt(hour24Formatter.format(now), 10);
+            return h === 24 ? 0 : h;
+        }
+
+        function determineDisplayMode(now) {
+            if (state.nightModeOverride) return state.nightModeOverride;
+            if (!CONFIG.NIGHT_MODE.ENABLED) return 'day';
+
+            const hour = getConfiguredHour(now);
+            const { START_HOUR, BEDSIDE_START_HOUR, END_HOUR } = CONFIG.NIGHT_MODE;
+
+            const isBedsideWindow = BEDSIDE_START_HOUR > END_HOUR
+                ? (hour >= BEDSIDE_START_HOUR || hour < END_HOUR)
+                : (hour >= BEDSIDE_START_HOUR && hour < END_HOUR);
+
+            if (isBedsideWindow) return 'bedside';
+
+            const isNightWindow = START_HOUR > END_HOUR
+                ? (hour >= START_HOUR || hour < END_HOUR)
+                : (hour >= START_HOUR && hour < END_HOUR);
+
+            return isNightWindow ? 'night' : 'day';
+        }
+
+        function applyDisplayMode(now) {
+            const mode = determineDisplayMode(now);
+            document.body.classList.toggle('bedside-mode', mode === 'bedside');
+            DOM.nightOverlay.style.opacity = mode === 'night' ? '1' : '0';
+
+            if (DOM.btnToggleNight) {
+                if (mode === 'bedside') {
+                    DOM.btnToggleNight.textContent = '🔴 Bedside';
+                } else if (mode === 'night') {
+                    DOM.btnToggleNight.textContent = '🌙 Night';
+                } else {
+                    DOM.btnToggleNight.textContent = '☀️ Day';
+                }
+            }
+        }
+
+        function formatCountdownText(diffMs) {
+            const totalSecs = Math.max(0, Math.floor(diffMs / 1000));
+            const hrs = Math.floor(totalSecs / 3600);
+            const mins = Math.floor((totalSecs % 3600) / 60);
+            const secs = totalSecs % 60;
+
+            if (hrs > 0) return `in ${hrs}h ${mins}m`;
+            if (mins > 0) return `in ${mins}m ${String(secs).padStart(2, '0')}s`;
+            return `in ${secs}s`;
+        }
+
+        function updateCandleCountdown(now) {
+            const el = document.getElementById('candle-countdown-badge');
+            if (!el || !state.candleLightingTimestamp) return;
+
+            const diff = state.candleLightingTimestamp - now.getTime();
+            const threeHoursMs = 3 * 60 * 60 * 1000;
+
+            if (diff > 0 && diff <= threeHoursMs) {
+                el.textContent = formatCountdownText(diff);
+                el.classList.remove('hidden');
+            } else if (diff <= 0 && diff > -15 * 60 * 1000) {
+                el.textContent = 'Shabbat Shalom';
+                el.classList.remove('hidden');
+            } else {
+                el.classList.add('hidden');
+            }
+        }
+
+        function updateClock() {
+            const now = new Date();
+            const parts = timePartsFormatter.formatToParts(now);
+            let timeStr = '';
+            let ampmStr = '';
+
+            for (const p of parts) {
+                if (p.type === 'dayPeriod') {
+                    ampmStr = p.value;
+                } else if (p.type !== 'literal' || p.value === ':') {
+                    timeStr += p.value;
+                }
+            }
+
+            if (timeStr !== state.lastTimeString && DOM.time) {
+                DOM.time.textContent = timeStr;
+                if (DOM.ampm) DOM.ampm.textContent = ampmStr;
+                state.lastTimeString = timeStr;
+            }
+
+            const monthStr = monthFormatter.format(now);
+            const dayStr = dayFormatter.format(now);
+            const dateKey = `${monthStr}-${dayStr}`;
+
+            if (dateKey !== state.lastDateKey) {
+                if (DOM.dateMonth) DOM.dateMonth.textContent = monthStr;
+                if (DOM.dateDay) DOM.dateDay.textContent = dayStr;
+                state.lastDateKey = dateKey;
+                if (state.hebcalItems.length) {
+                    renderHebcalEvents(state.hebcalItems);
+                }
+                if (state.icalItems.length) {
+                    renderIcalEvents(state.icalItems);
+                }
+            }
+
+            applyDisplayMode(now);
+            updateCandleCountdown(now);
+        }
+
+        function applyPixelShift() {
+            if (!CONFIG.PIXEL_SHIFT.ENABLED) return;
+            const max = CONFIG.PIXEL_SHIFT.MAX_OFFSET_PX;
+            const dx = Math.floor(Math.random() * (max * 2 + 1)) - max;
+            const dy = Math.floor(Math.random() * (max * 2 + 1)) - max;
+            DOM.root.style.transform = `translate(${dx}px, ${dy}px)`;
+        }
+
+        /* ==========================================================================
+           WALLPAPER CROSS-FADING
+           ========================================================================== */
+        function selectWeatherWallpaper() {
+            let pool;
+            if (!state.isDaytime && state.weatherCategory === 'clear') {
+                pool = CONFIG.WEATHER_WALLPAPERS.night;
+            } else {
+                pool = CONFIG.WEATHER_WALLPAPERS[state.weatherCategory] || CONFIG.FALLBACK_WALLPAPERS;
+            }
+
+            const candidates = pool.filter(u => u !== state.currentWallpaperUrl);
+            const chosen = (candidates.length ? candidates : pool)[
+                Math.floor(Math.random() * (candidates.length || pool.length))
+            ];
+            crossfadeWallpaper(chosen);
+        }
+
+        function crossfadeWallpaper(url) {
+            if (!url || url === state.currentWallpaperUrl) return;
+            const img = new Image();
+            img.onload = () => {
+                state.currentWallpaperUrl = url;
+                const nextLayer = state.activeBgLayer === 1 ? DOM.bg2 : DOM.bg1;
+                const prevLayer = state.activeBgLayer === 1 ? DOM.bg1 : DOM.bg2;
+                nextLayer.style.backgroundImage = `url('${url}')`;
+                nextLayer.style.opacity = '1';
+                prevLayer.style.opacity = '0';
+                state.activeBgLayer = state.activeBgLayer === 1 ? 2 : 1;
+            };
+            img.onerror = () => {
+                const fallback = CONFIG.FALLBACK_WALLPAPERS[0];
+                if (url !== fallback) crossfadeWallpaper(fallback);
+            };
+            img.src = url;
+        }
+
+        /* ==========================================================================
+           WEATHER, AIR QUALITY & SEVERE WEATHER / FROST ALERT
+           ========================================================================== */
+        function evaluateWeatherAlert(current, daily) {
+            const temp = Number(current.temperature_2m);
+            const gusts = Number(current.wind_gusts_10m || 0);
+            const code = Number(current.weather_code);
+            const aqi = Number(current.us_aqi || 0);
+            const minToday = Array.isArray(daily?.temperature_2m_min) ? Number(daily.temperature_2m_min[0]) : temp;
+
+            const isFahrenheit = CONFIG.TEMP_UNIT === 'fahrenheit';
+            const freezeThresh = isFahrenheit ? 32 : 0;
+            const frostThresh = isFahrenheit ? 36 : 2.5;
+            const highWindThresh = isFahrenheit ? 35 : 56; // mph vs km/h
+
+            if ([95, 96, 99].includes(code)) {
+                return { icon: '⛈️', text: 'Thunderstorm Alert' };
+            }
+            if ([66, 67, 56, 57].includes(code)) {
+                return { icon: '🧊', text: 'Freezing Rain / Ice Alert' };
+            }
+            if (temp <= freezeThresh || minToday <= freezeThresh) {
+                return { icon: '❄️', text: `Freeze Warning (Low ${Math.round(minToday)}°)` };
+            }
+            if (temp <= frostThresh || minToday <= frostThresh) {
+                return { icon: '🌡️', text: `Frost Advisory (Low ${Math.round(minToday)}°)` };
+            }
+            if (gusts >= highWindThresh) {
+                const unitLabel = isFahrenheit ? 'mph' : 'km/h';
+                return { icon: '💨', text: `High Wind Gusts (${Math.round(gusts)} ${unitLabel})` };
+            }
+            if (aqi >= 150) {
+                return { icon: '😷', text: `Unhealthy Air Quality (AQI ${Math.round(aqi)})` };
+            }
+            return null;
+        }
+
+        function renderWeather(data) {
+            if (!data || !data.current) return;
+            const c = data.current;
+            const d = data.daily || {};
+            const info = WEATHER_CODES[c.weather_code] || { desc: 'Clear', icon: '🌤️', cat: 'clear' };
+
+            state.weatherCategory = info.cat;
+            state.isDaytime = c.is_day === 1;
+
+            if (DOM.weatherTemp) {
+                DOM.weatherIcon.textContent = (!state.isDaytime && c.weather_code <= 1) ? '🌙' : info.icon;
+                DOM.weatherTemp.textContent = `${Math.round(c.temperature_2m)}°`;
+                DOM.weatherDesc.textContent = info.desc;
+
+                const wm = USER_SETTINGS.WEATHER_METRICS || {};
+
+                DOM.pillFeels.textContent = `Feels ${Math.round(c.apparent_temperature)}°`;
+                DOM.pillFeels.classList.toggle('hidden', wm.SHOW_FEELS_LIKE === false);
+
+                const precipProb = Array.isArray(d.precipitation_probability_max) ? d.precipitation_probability_max[0] : 0;
+                DOM.pillRain.textContent = `💧 ${precipProb ?? 0}%`;
+                DOM.pillRain.classList.toggle('hidden', wm.SHOW_PRECIPITATION === false);
+
+                const uv = typeof c.uv_index === 'number' ? Math.round(c.uv_index) : '--';
+                DOM.pillUv.textContent = `☀️ UV ${uv}`;
+                DOM.pillUv.classList.toggle('hidden', wm.SHOW_UV === false);
+
+                const aqi = typeof c.us_aqi === 'number' ? Math.round(c.us_aqi) : '--';
+                DOM.pillAqi.textContent = `🍃 AQI ${aqi}`;
+                DOM.pillAqi.classList.toggle('hidden', wm.SHOW_AQI === false);
+
+                if (Array.isArray(d.sunrise) && Array.isArray(d.sunset) && d.sunrise[0] && d.sunset[0]) {
+                    const targetIso = state.isDaytime ? d.sunset[0] : d.sunrise[0];
+                    const sunEmoji = state.isDaytime ? '🌇' : '🌅';
+                    const formattedSun = shortTimeFormatter.format(new Date(targetIso));
+                    DOM.pillSun.textContent = `${sunEmoji} ${formattedSun}`;
+                }
+                DOM.pillSun.classList.toggle('hidden', wm.SHOW_SUNRISE_SUNSET === false);
+
+                if (DOM.pillWind) {
+                    const windUnit = CONFIG.TEMP_UNIT === 'fahrenheit' ? 'mph' : 'km/h';
+                    const windVal = typeof c.wind_speed_10m === 'number' ? Math.round(c.wind_speed_10m) : '--';
+                    DOM.pillWind.textContent = `💨 ${windVal} ${windUnit}`;
+                    DOM.pillWind.classList.toggle('hidden', !wm.SHOW_WIND);
+                }
+
+                if (DOM.pillHumidity) {
+                    const humVal = typeof c.relative_humidity_2m === 'number' ? Math.round(c.relative_humidity_2m) : '--';
+                    DOM.pillHumidity.textContent = `💦 ${humVal}%`;
+                    DOM.pillHumidity.classList.toggle('hidden', !wm.SHOW_HUMIDITY);
+                }
+
+                const alertInfo = evaluateWeatherAlert(c, d);
+                if (alertInfo && wm.SHOW_ALERTS !== false) {
+                    DOM.weatherAlertIcon.textContent = alertInfo.icon;
+                    DOM.weatherAlertText.textContent = alertInfo.text;
+                    DOM.weatherAlertPill.classList.remove('hidden');
+                } else {
+                    DOM.weatherAlertPill.classList.add('hidden');
+                }
+            }
+
+            selectWeatherWallpaper();
+
+            // Update any standalone weather-pill widgets
+            document.querySelectorAll('.weather-pill-widget').forEach(el => {
+                const m = el.dataset.weatherMetric;
+                const windUnit = CONFIG.TEMP_UNIT === 'fahrenheit' ? 'mph' : 'km/h';
+                const precipProb = Array.isArray(d.precipitation_probability_max) ? d.precipitation_probability_max[0] : 0;
+                const uvVal = typeof c.uv_index === 'number' ? Math.round(c.uv_index) : '--';
+                const aqiVal = typeof c.us_aqi === 'number' ? Math.round(c.us_aqi) : '--';
+                const windVal = typeof c.wind_speed_10m === 'number' ? Math.round(c.wind_speed_10m) : '--';
+                const humVal = typeof c.relative_humidity_2m === 'number' ? Math.round(c.relative_humidity_2m) : '--';
+                let sunText = '🌅 --:--';
+                if (Array.isArray(d.sunrise) && Array.isArray(d.sunset) && d.sunrise[0] && d.sunset[0]) {
+                    const targetIso = state.isDaytime ? d.sunset[0] : d.sunrise[0];
+                    sunText = `${state.isDaytime ? '🌇' : '🌅'} ${shortTimeFormatter.format(new Date(targetIso))}`;
+                }
+                const icon = (!state.isDaytime && c.weather_code <= 1) ? '🌙' : info.icon;
+                const map = {
+                    temp: `${icon} ${Math.round(c.temperature_2m)}°`,
+                    feels: `Feels ${Math.round(c.apparent_temperature)}°`,
+                    rain: `💧 ${precipProb ?? 0}%`,
+                    uv: `☀️ UV ${uvVal}`,
+                    aqi: `🍃 AQI ${aqiVal}`,
+                    sun: sunText,
+                    wind: `💨 ${windVal} ${windUnit}`,
+                    humidity: `💦 ${humVal}%`
+                };
+                el.textContent = map[m] || map.temp;
+            });
+        }
+
+        async function fetchWeather() {
+            const { LAT, LON } = CONFIG.LOCATION;
+            const windUnit = CONFIG.TEMP_UNIT === 'fahrenheit' ? 'mph' : 'kmh';
+            const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,uv_index,wind_speed_10m,wind_gusts_10m&daily=sunrise,sunset,precipitation_probability_max,temperature_2m_min&temperature_unit=${CONFIG.TEMP_UNIT}&wind_speed_unit=${windUnit}&timezone=${encodeURIComponent(CONFIG.TIMEZONE)}&forecast_days=2`;
+            const aqiUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${LAT}&longitude=${LON}&current=us_aqi&timezone=${encodeURIComponent(CONFIG.TIMEZONE)}`;
+
+            try {
+                const [weatherData, aqiData] = await Promise.all([
+                    fetchWithTimeout(weatherUrl),
+                    fetchWithTimeout(aqiUrl).catch(() => null)
+                ]);
+
+                if (aqiData?.current && typeof aqiData.current.us_aqi === 'number') {
+                    weatherData.current.us_aqi = aqiData.current.us_aqi;
+                }
+
+                renderWeather(weatherData);
+                writeCache({ weather: weatherData, weatherTs: Date.now() });
+            } catch {
+                const cached = readCache().weather;
+                if (cached) renderWeather(cached);
+            }
+        }
+
+        /* ==========================================================================
+           HEBCAL SHABBAT & HOLIDAY SCHEDULE (NEXT 36 HOURS ONLY)
+           ========================================================================== */
+        function parseEventStartTimestamp(item) {
+            if (!item || !item.date) return null;
+            if (item.date.includes('T')) {
+                const ts = Date.parse(item.date);
+                return Number.isNaN(ts) ? null : ts;
+            }
+            // All-day date (YYYY-MM-DD): treat start of day in local/configured context
+            const [y, m, d] = item.date.split('-').map(Number);
+            if (!y || !m || !d) return null;
+            return new Date(y, m - 1, d, 0, 0, 0).getTime();
+        }
+
+        function isEventWithin36Hours(item, nowMs) {
+            const startMs = parseEventStartTimestamp(item);
+            if (!startMs) return false;
+
+            const windowMs = 36 * 60 * 60 * 1000;
+            if (item.date.includes('T')) {
+                // Timed event: show from 30 mins ago up to 36 hours ahead
+                return startMs >= (nowMs - 30 * 60 * 1000) && startMs <= (nowMs + windowMs);
+            }
+            // All-day event: show if today (end of day >= now) or starts within 36 hours
+            const endOfDayMs = startMs + 24 * 60 * 60 * 1000;
+            return endOfDayMs >= nowMs && startMs <= (nowMs + windowMs);
+        }
+
+        function getHebcalIcon(category) {
+            switch (category) {
+                case 'candles': return '🕯️';
+                case 'havdalah': return '✨';
+                case 'parashat': return '📖';
+                case 'holiday': return '✡️';
+                case 'roshchodesh': return '🌒';
+                case 'omer': return '🌾';
+                default: return '📅';
+            }
+        }
+
+        function renderHebcalEvents(items) {
+            state.hebcalItems = Array.isArray(items) ? items : [];
+            if (!DOM.hebcalCard || !DOM.hebcalEventsList) return;
+
+            if (!CONFIG.HEBCAL.ENABLED) {
+                DOM.hebcalCard.classList.add('hidden');
+                return;
+            }
+
+            const now = new Date();
+            const nowMs = now.getTime();
+            const filtered = state.hebcalItems
+                .filter(item => isEventWithin36Hours(item, nowMs))
+                .slice(0, CONFIG.HEBCAL.MAX_ITEMS);
+
+            if (!filtered.length) {
+                DOM.hebcalCard.classList.add('hidden');
+                state.candleLightingTimestamp = null;
+                return;
+            }
+
+            DOM.hebcalCard.classList.remove('hidden');
+            state.candleLightingTimestamp = null;
+            DOM.hebcalEventsList.innerHTML = '';
+
+            filtered.forEach(item => {
+                const isCandles = item.category === 'candles';
+                const eventTs = parseEventStartTimestamp(item);
+                const isImminentCandles = isCandles && eventTs && (eventTs - nowMs) > -15 * 60 * 1000 && (eventTs - nowMs) <= 3 * 60 * 60 * 1000;
+
+                if (isCandles && eventTs && !state.candleLightingTimestamp) {
+                    state.candleLightingTimestamp = eventTs;
+                }
+
+                const card = document.createElement('div');
+                card.className = isImminentCandles
+                    ? 'glass-panel rounded-[clamp(0.75rem,1.75vh,1.15rem)] px-[clamp(0.65rem,1.15vw,1.15rem)] py-[clamp(0.45rem,1.15vh,0.85rem)] border-amber-300/60 bg-amber-500/15 shadow-lg transition'
+                    : 'glass-panel rounded-[clamp(0.75rem,1.75vh,1.15rem)] px-[clamp(0.65rem,1.15vw,1.15rem)] py-[clamp(0.45rem,1.15vh,0.85rem)] transition';
+
+                const dateObj = item.date.includes('T')
+                    ? new Date(item.date)
+                    : new Date(`${item.date}T12:00:00`);
+                const dayLabel = hebcalDayFormatter.format(dateObj);
+                const timeLabel = item.date.includes('T') ? ` • ${shortTimeFormatter.format(dateObj)}` : '';
+
+                const titleRow = document.createElement('div');
+                titleRow.className = 'flex items-center justify-between gap-2 font-semibold leading-snug';
+
+                const leftTitle = document.createElement('span');
+                leftTitle.className = 'truncate';
+                leftTitle.textContent = `${getHebcalIcon(item.category)} ${item.title}`;
+                titleRow.appendChild(leftTitle);
+
+                if (isCandles) {
+                    const badge = document.createElement('span');
+                    badge.id = 'candle-countdown-badge';
+                    badge.className = 'hidden shrink-0 px-2 py-0.5 rounded-full bg-amber-400/25 border border-amber-300/50 text-amber-200 text-[0.7em] font-bold tabular-nums';
+                    titleRow.appendChild(badge);
+                }
+
+                const subRow = document.createElement('div');
+                subRow.className = 'text-[0.82em] text-amber-200/85 mt-0.5 truncate';
+                subRow.textContent = `${dayLabel}${timeLabel}`;
+
+                card.appendChild(titleRow);
+                card.appendChild(subRow);
+                DOM.hebcalEventsList.appendChild(card);
+            });
+
+            updateCandleCountdown(now);
+        }
+
+        async function fetchHebcal() {
+            if (!DOM.hebcalCard) return;
+            if (!CONFIG.HEBCAL.ENABLED) {
+                DOM.hebcalCard.classList.add('hidden');
+                return;
+            }
+
+            const { LAT, LON } = CONFIG.LOCATION;
+            const { CANDLE_LIGHTING_MINS, HAVDALAH_MINS, ISRAEL } = CONFIG.HEBCAL;
+            const cacheKey = `${LAT.toFixed(3)}_${LON.toFixed(3)}_${CANDLE_LIGHTING_MINS}_${HAVDALAH_MINS}_${ISRAEL}`;
+            const url = `https://www.hebcal.com/hebcal?v=1&cfg=json&maj=on&min=on&mod=on&nx=on&ss=on&mf=on&c=on&s=on&geo=pos&latitude=${LAT}&longitude=${LON}&tzid=${encodeURIComponent(CONFIG.TIMEZONE)}&b=${CANDLE_LIGHTING_MINS}&M=on&m=${HAVDALAH_MINS}&i=${ISRAEL ? 'on' : 'off'}`;
+
+            try {
+                const data = await fetchWithTimeout(url);
+                const items = Array.isArray(data?.items) ? data.items : [];
+                renderHebcalEvents(items);
+                writeCache({ hebcal: items, hebcalKey: cacheKey, hebcalTs: Date.now() });
+            } catch {
+                const cache = readCache();
+                if (cache.hebcal && cache.hebcalKey === cacheKey) {
+                    renderHebcalEvents(cache.hebcal);
+                } else {
+                    DOM.hebcalCard.classList.add('hidden');
+                }
+            }
+        }
+
+        /* ==========================================================================
+           CUSTOM iCAL (.ics / .ical) PARSER & RENDERER
+           ========================================================================== */
+        function parseIcalDateValue(rawVal) {
+            if (!rawVal) return null;
+            const val = rawVal.trim();
+            // All-day YYYYMMDD
+            if (/^\d{8}$/.test(val)) {
+                const y = Number(val.slice(0, 4));
+                const m = Number(val.slice(4, 6)) - 1;
+                const d = Number(val.slice(6, 8));
+                return { ts: new Date(y, m, d, 0, 0, 0).getTime(), allDay: true };
+            }
+            // Date-time YYYYMMDDTHHMMSS(Z)
+            const match = val.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/i);
+            if (match) {
+                const [, y, m, d, hh, mm, ss, z] = match;
+                const ts = z
+                    ? Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss))
+                    : new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss)).getTime();
+                return { ts, allDay: false };
+            }
+            const parsed = Date.parse(val);
+            return Number.isNaN(parsed) ? null : { ts: parsed, allDay: false };
+        }
+
+        function unescapeIcalText(str) {
+            return String(str || '')
+                .replace(/\\n/gi, ' ')
+                .replace(/\\,/g, ',')
+                .replace(/\\;/g, ';')
+                .replace(/\\\\/g, '\\')
+                .trim();
+        }
+
+        function parseIcalText(icsText, sourceMeta = {}) {
+            if (!icsText) return [];
+            // Unfold RFC 5545 folded lines
+            const unfolded = icsText.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '');
+            const lines = unfolded.split(/\r?\n/);
+
+            const events = [];
+            let current = null;
+
+            for (const line of lines) {
+                if (line === 'BEGIN:VEVENT') {
+                    current = {};
+                } else if (line === 'END:VEVENT') {
+                    if (current && current.start && current.status !== 'CANCELLED') {
+                        events.push({
+                            title: current.summary || 'Untitled Event',
+                            startTs: current.start.ts,
+                            allDay: current.start.allDay,
+                            location: current.location || '',
+                            sourceName: sourceMeta.name || 'Calendar',
+                            color: sourceMeta.color || '#38bdf8'
+                        });
+                    }
+                    current = null;
+                } else if (current) {
+                    const colonIdx = line.indexOf(':');
+                    if (colonIdx === -1) continue;
+                    const propPart = line.slice(0, colonIdx).toUpperCase();
+                    const propName = propPart.split(';')[0];
+                    const value = line.slice(colonIdx + 1);
+
+                    if (propName === 'SUMMARY') current.summary = unescapeIcalText(value);
+                    else if (propName === 'LOCATION') current.location = unescapeIcalText(value);
+                    else if (propName === 'STATUS') current.status = value.trim().toUpperCase();
+                    else if (propName === 'DTSTART') current.start = parseIcalDateValue(value);
+                }
+            }
+            return events;
+        }
+
+        function renderIcalEvents(items) {
+            state.icalItems = Array.isArray(items) ? items : [];
+            if (!DOM.icalCard || !DOM.icalEventsList) return;
+
+            if (!CONFIG.ICAL.ENABLED) {
+                DOM.icalCard.classList.add('hidden');
+                return;
+            }
+
+            const nowMs = Date.now();
+            const windowMs = CONFIG.ICAL.WINDOW_HOURS * 60 * 60 * 1000;
+
+            const upcoming = state.icalItems
+                .filter(ev => {
+                    if (!ev || !ev.startTs) return false;
+                    if (ev.allDay) {
+                        const endOfDay = ev.startTs + 24 * 60 * 60 * 1000;
+                        return endOfDay >= nowMs && ev.startTs <= nowMs + windowMs;
+                    }
+                    return ev.startTs >= (nowMs - 30 * 60 * 1000) && ev.startTs <= (nowMs + windowMs);
+                })
+                .sort((a, b) => a.startTs - b.startTs)
+                .slice(0, CONFIG.ICAL.MAX_ITEMS);
+
+            if (!upcoming.length) {
+                DOM.icalCard.classList.add('hidden');
+                return;
+            }
+
+            DOM.icalCard.classList.remove('hidden');
+            DOM.icalEventsList.innerHTML = '';
+
+            upcoming.forEach(ev => {
+                const card = document.createElement('div');
+                card.className = 'glass-panel rounded-[clamp(0.75rem,1.75vh,1.15rem)] px-[clamp(0.65rem,1.15vw,1.15rem)] py-[clamp(0.45rem,1.15vh,0.85rem)] transition';
+
+                const dateObj = new Date(ev.startTs);
+                const dayLabel = hebcalDayFormatter.format(dateObj);
+                const timeLabel = ev.allDay ? ' • All day' : ` • ${shortTimeFormatter.format(dateObj)}`;
+
+                const titleRow = document.createElement('div');
+                titleRow.className = 'flex items-center gap-2 font-semibold leading-snug';
+
+                const dot = document.createElement('span');
+                dot.className = 'w-2.5 h-2.5 rounded-full shrink-0';
+                dot.style.backgroundColor = ev.color || '#38bdf8';
+
+                const titleText = document.createElement('span');
+                titleText.className = 'truncate';
+                titleText.textContent = ev.title;
+
+                titleRow.appendChild(dot);
+                titleRow.appendChild(titleText);
+
+                const subRow = document.createElement('div');
+                subRow.className = 'text-[0.82em] text-sky-200/85 mt-0.5 truncate';
+                subRow.textContent = `${dayLabel}${timeLabel}${ev.location ? ' • ' + ev.location : ''}`;
+
+                card.appendChild(titleRow);
+                card.appendChild(subRow);
+                DOM.icalEventsList.appendChild(card);
+            });
+        }
+
+        async function fetchIcalFeeds() {
+            if (!DOM.icalCard) return;
+            if (!CONFIG.ICAL.ENABLED || !CONFIG.ICAL.SOURCES.length) {
+                DOM.icalCard.classList.add('hidden');
+                return;
+            }
+
+            const allEvents = [];
+            const enabledSources = CONFIG.ICAL.SOURCES.filter(s => s && s.enabled !== false);
+
+            for (const src of enabledSources) {
+                if (src.type === 'inline' && src.icsText) {
+                    allEvents.push(...parseIcalText(src.icsText, src));
+                } else if (src.type === 'url' && src.url) {
+                    try {
+                        const controller = new AbortController();
+                        const timer = setTimeout(() => controller.abort(), CONFIG.FETCH_TIMEOUT_MS);
+                        const res = await fetch(src.url, { signal: controller.signal });
+                        clearTimeout(timer);
+                        if (res.ok) {
+                            const text = await res.text();
+                            const parsed = parseIcalText(text, src);
+                            allEvents.push(...parsed);
+                            writeCache({ [`ical_${src.id}`]: parsed });
+                        }
+                    } catch {
+                        const cachedSrc = readCache()[`ical_${src.id}`];
+                        if (Array.isArray(cachedSrc)) allEvents.push(...cachedSrc);
+                    }
+                }
+            }
+
+            renderIcalEvents(allEvents);
+            writeCache({ ical: allEvents, icalTs: Date.now() });
+        }
+
+        /* ==========================================================================
+           AMBIENT SOUNDSCAPES (WHITE, FAN, BROWN, RAIN, SINGING BOWLS)
+           ========================================================================== */
+        function stopAmbientSound() {
+            if (state.ambientNodes) {
+                try {
+                    state.ambientNodes.dispose();
+                } catch {
+                    // Ignore disposal errors
+                }
+                state.ambientNodes = null;
+            }
+        }
+
+        function updateSoundButtonStyles() {
+            DOM.soundBtns.forEach(btn => {
+                const isActive = btn.dataset.sound === state.ambientMode;
+                btn.classList.toggle('bg-amber-400/30', isActive);
+                btn.classList.toggle('ring-1', isActive);
+                btn.classList.toggle('ring-amber-300/70', isActive);
+                btn.classList.toggle('text-amber-100', isActive);
+                btn.classList.toggle('bg-white/10', !isActive);
+            });
+        }
+
+        async function toggleAmbientSound(mode) {
+            const nextMode = state.ambientMode === mode ? 'off' : mode;
+            stopAmbientSound();
+            state.ambientMode = nextMode;
+            updateSoundButtonStyles();
+
+            if (nextMode === 'off') return;
+
+            try {
+                await Tone.start();
+
+                if (nextMode === 'white') {
+                    const whiteNoise = new Tone.Noise('white');
+                    const filter = new Tone.Filter({ type: 'lowpass', frequency: 1400, rolloff: -12 }).toDestination();
+                    whiteNoise.volume.value = CONFIG.SOUND.VOLUME_DB - 2;
+                    whiteNoise.connect(filter);
+                    whiteNoise.start();
+
+                    state.ambientNodes = {
+                        dispose: () => {
+                            whiteNoise.stop();
+                            whiteNoise.dispose();
+                            filter.dispose();
+                        }
+                    };
+                } else if (nextMode === 'fan') {
+                    const fanNoise = new Tone.Noise('pink');
+                    const lowpass = new Tone.Filter({ type: 'lowpass', frequency: 240, rolloff: -24 }).toDestination();
+                    const lfo = new Tone.LFO({ frequency: 0.14, min: 185, max: 285 }).start();
+                    lfo.connect(lowpass.frequency);
+
+                    fanNoise.volume.value = CONFIG.SOUND.VOLUME_DB + 2;
+                    fanNoise.connect(lowpass);
+                    fanNoise.start();
+
+                    state.ambientNodes = {
+                        dispose: () => {
+                            fanNoise.stop();
+                            fanNoise.dispose();
+                            lfo.stop();
+                            lfo.dispose();
+                            lowpass.dispose();
+                        }
+                    };
+                } else if (nextMode === 'brown') {
+                    const brownNoise = new Tone.Noise('brown');
+                    const filter = new Tone.Filter({ type: 'lowpass', frequency: 420, rolloff: -12 }).toDestination();
+                    brownNoise.volume.value = CONFIG.SOUND.VOLUME_DB + 3;
+                    brownNoise.connect(filter);
+                    brownNoise.start();
+
+                    state.ambientNodes = {
+                        dispose: () => {
+                            brownNoise.stop();
+                            brownNoise.dispose();
+                            filter.dispose();
+                        }
+                    };
+                } else if (nextMode === 'rain') {
+                    const mistNoise = new Tone.Noise('pink');
+                    const mistFilter = new Tone.Filter({ type: 'bandpass', frequency: 1650, Q: 0.65 }).toDestination();
+                    mistNoise.volume.value = CONFIG.SOUND.VOLUME_DB - 3;
+                    mistNoise.connect(mistFilter);
+                    mistNoise.start();
+
+                    const bodyNoise = new Tone.Noise('brown');
+                    const bodyFilter = new Tone.Filter({ type: 'lowpass', frequency: 520, rolloff: -12 }).toDestination();
+                    bodyNoise.volume.value = CONFIG.SOUND.VOLUME_DB - 1;
+                    bodyNoise.connect(bodyFilter);
+                    bodyNoise.start();
+
+                    const dropReverb = new Tone.Reverb({ decay: 1.8, wet: 0.45 }).toDestination();
+                    const dropSynth = new Tone.MembraneSynth({
+                        pitchDecay: 0.015,
+                        octaves: 2.5,
+                        envelope: { attack: 0.002, decay: 0.09, sustain: 0, release: 0.08 }
+                    }).connect(dropReverb);
+                    dropSynth.volume.value = CONFIG.SOUND.VOLUME_DB - 14;
+
+                    const dropNotes = ['G5', 'A5', 'C6', 'D6', 'E6', 'G6'];
+                    const dropInterval = setInterval(() => {
+                        if (Math.random() > 0.32) {
+                            const note = dropNotes[Math.floor(Math.random() * dropNotes.length)];
+                            dropSynth.triggerAttackRelease(note, '32n');
+                        }
+                    }, 260);
+
+                    state.ambientNodes = {
+                        dispose: () => {
+                            clearInterval(dropInterval);
+                            mistNoise.stop();
+                            mistNoise.dispose();
+                            mistFilter.dispose();
+                            bodyNoise.stop();
+                            bodyNoise.dispose();
+                            bodyFilter.dispose();
+                            dropSynth.dispose();
+                            dropReverb.dispose();
+                        }
+                    };
+                } else if (nextMode === 'bowl') {
+                    const reverb = new Tone.Reverb({ decay: 6.5, wet: 0.65 }).toDestination();
+                    const bowlSynth = new Tone.PolySynth(Tone.Synth, {
+                        oscillator: { type: 'sine' },
+                        envelope: { attack: 1.4, decay: 2.5, sustain: 0.35, release: 5.5 }
+                    }).connect(reverb);
+                    bowlSynth.volume.value = CONFIG.SOUND.VOLUME_DB - 4;
+
+                    const bowlFrequencies = [216, 256, 288, 324, 384, 432, 512, 648, 864];
+                    let lastFreq = 0;
+
+                    const strikeBowl = () => {
+                        const choices = bowlFrequencies.filter(f => f !== lastFreq);
+                        const fundamental = choices[Math.floor(Math.random() * choices.length)];
+                        lastFreq = fundamental;
+                        bowlSynth.triggerAttackRelease([fundamental, fundamental * 2.756], 3.2);
+                    };
+
+                    strikeBowl();
+                    const bowlInterval = setInterval(strikeBowl, 4800);
+
+                    state.ambientNodes = {
+                        dispose: () => {
+                            clearInterval(bowlInterval);
+                            bowlSynth.releaseAll();
+                            bowlSynth.dispose();
+                            reverb.dispose();
+                        }
+                    };
+                } else if (nextMode === 'forks') {
+                    const reverb = new Tone.Reverb({ decay: 7.5, wet: 0.55 }).toDestination();
+                    const forkSynth = new Tone.PolySynth(Tone.Synth, {
+                        oscillator: { type: 'sine' },
+                        envelope: { attack: 0.015, decay: 3.8, sustain: 0.08, release: 4.5 }
+                    }).connect(reverb);
+                    forkSynth.volume.value = CONFIG.SOUND.VOLUME_DB - 3;
+
+                    const forkChords = [
+                        [256, 384, 512],
+                        [288, 432, 648],
+                        [320, 480, 640],
+                        [341.3, 512, 682.6],
+                        [396, 528, 792],
+                        [417, 639, 852]
+                    ];
+                    let lastIdx = -1;
+
+                    const strikeForks = () => {
+                        let idx = Math.floor(Math.random() * forkChords.length);
+                        if (idx === lastIdx) idx = (idx + 1) % forkChords.length;
+                        lastIdx = idx;
+                        const chord = forkChords[idx];
+                        chord.forEach((freq, i) => {
+                            setTimeout(() => {
+                                if (state.ambientMode === 'forks') {
+                                    forkSynth.triggerAttackRelease(freq, 3.6);
+                                }
+                            }, i * 320);
+                        });
+                    };
+
+                    strikeForks();
+                    const forkInterval = setInterval(strikeForks, 5200);
+
+                    state.ambientNodes = {
+                        dispose: () => {
+                            clearInterval(forkInterval);
+                            forkSynth.releaseAll();
+                            forkSynth.dispose();
+                            reverb.dispose();
+                        }
+                    };
+                }
+            } catch {
+                state.ambientMode = 'off';
+                updateSoundButtonStyles();
+            }
+        }
+
+        /* ==========================================================================
+           TOUCH & INTERACTION CONTROLS
+           ========================================================================== */
+        function initControls() {
+            // Sound buttons
+            DOM.soundBtns.forEach(btn => {
+                btn.addEventListener('click', () => toggleAmbientSound(btn.dataset.sound));
+            });
+
+            // Day / Night / Bedside Mode Toggle
+            if (DOM.btnToggleNight) {
+                DOM.btnToggleNight.addEventListener('click', () => {
+                    const current = determineDisplayMode(new Date());
+                    if (current === 'day') {
+                        state.nightModeOverride = 'night';
+                    } else if (current === 'night') {
+                        state.nightModeOverride = 'bedside';
+                    } else {
+                        state.nightModeOverride = 'day';
+                    }
+                    applyDisplayMode(new Date());
+                });
+            }
+
+            // Blackout Screen Toggle
+            if (DOM.btnBlackout) {
+                DOM.btnBlackout.addEventListener('click', () => {
+                    state.isBlackout = true;
+                    DOM.blackoutOverlay.classList.remove('hidden');
+                });
+            }
+
+            DOM.blackoutOverlay.addEventListener('click', () => {
+                state.isBlackout = false;
+                DOM.blackoutOverlay.classList.add('hidden');
+            });
+
+            // Manual Refresh Button
+            if (DOM.btnRefresh) {
+                DOM.btnRefresh.addEventListener('click', () => {
+                    if (DOM.refreshIcon) {
+                        DOM.refreshIcon.style.transform = 'rotate(360deg)';
+                        setTimeout(() => {
+                            DOM.refreshIcon.style.transform = 'rotate(0deg)';
+                        }, 550);
+                    }
+                    fetchWeather();
+                    fetchHebcal();
+                    fetchIcalFeeds();
+                });
+            }
+        }
+
+        /* ==========================================================================
+           INITIALIZATION
+           ========================================================================== */
+        window.addEventListener('online', updateNetworkStatus);
+        window.addEventListener('offline', updateNetworkStatus);
+
+        window.onload = function () {
+            updateNetworkStatus();
+            initControls();
+
+            // Hydrate cached data immediately for instant startup
+            const cached = readCache();
+            if (cached.weather) renderWeather(cached.weather);
+            if (cached.hebcal) renderHebcalEvents(cached.hebcal);
+            if (cached.ical) renderIcalEvents(cached.ical);
+            if (!state.currentWallpaperUrl) {
+                crossfadeWallpaper(CONFIG.FALLBACK_WALLPAPERS[0]);
+            }
+
+            // Start live clock & background data polling
+            updateClock();
+            setInterval(updateClock, CONFIG.CLOCK_INTERVAL_MS);
+
+            fetchWeather();
+            setInterval(fetchWeather, CONFIG.WEATHER_INTERVAL_MS);
+
+            fetchHebcal();
+            setInterval(fetchHebcal, 30 * 60 * 1000);
+
+            fetchIcalFeeds();
+            setInterval(fetchIcalFeeds, 15 * 60 * 1000);
+
+            setInterval(applyPixelShift, CONFIG.PIXEL_SHIFT.INTERVAL_MS);
+        };
+    </script>
+</body>
+</html>
